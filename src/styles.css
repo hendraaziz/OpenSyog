@@ -238,7 +238,39 @@ button.big { padding: 10px 24px; font-size: 15px; }
   padding: 6px 12px;
   border-bottom: 1px solid #f5b5b5;
   font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
+.error-banner .eb-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.error-banner .spacer { flex: 1 1 auto; }
+
+/* Modal log error (viewer) */
+.modal.log-viewer-modal { width: 720px; max-width: 92vw; }
+.log-viewer {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fafafa;
+  padding: 6px 0;
+  margin-top: 8px;
+}
+.log-line {
+  font-family: Consolas, Menlo, monospace;
+  font-size: 12px;
+  padding: 3px 10px;
+  border-bottom: 1px solid #eee;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.log-line:last-child { border-bottom: none; }
 
 .welcome { text-align: center; }
 .saved-list {
@@ -270,6 +302,42 @@ button.big { padding: 10px 24px; font-size: 15px; }
 }
 .saved-item .muted { color: var(--muted); font-size: 11px; margin-left: auto; }
 
+/* Modal pemilih koneksi (toolbar) — lebih lebar agar nama koneksi + IP + tombol tidak overlap */
+.modal.connect-picker {
+  width: 640px;
+  max-width: 92vw;
+  max-height: 85vh;
+  overflow: auto;
+}
+.modal.connect-picker .saved-list { margin-top: 8px; display: block; min-width: 0; width: 100%; }
+.modal.connect-picker .saved-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  align-items: center;
+  padding: 6px 10px;
+}
+.modal.connect-picker .saved-item .conn-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.modal.connect-picker .saved-item .conn-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+.modal.connect-picker .saved-item .muted {
+  margin-left: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+}
+
 .modal.wide { width: 480px; max-height: 90vh; overflow: auto; }
 .modal .row { display: flex; gap: 10px; align-items: end; }
 .modal .row label { flex: 1; }
@@ -291,6 +359,17 @@ button.big { padding: 10px 24px; font-size: 15px; }
   border-radius: 3px;
   font: inherit;
 }
+.ob-header { display: flex; align-items: center; gap: 6px; padding: 6px 10px; }
+.search-clear {
+  border: none;
+  background: transparent;
+  font-size: 14px;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 4px;
+  flex: 0 0 auto;
+}
+.search-clear:hover { color: #333; }
 
 .statusbar .spacer { flex: 1; }
 
@@ -435,6 +514,8 @@ td.rownum-col {
   top: 100%;
   z-index: 300;
   min-width: 240px;
+  max-height: calc(100vh - 90px);
+  overflow-y: auto;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 4px;

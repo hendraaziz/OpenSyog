@@ -143,6 +143,21 @@ export interface TableDataView {
   result: QueryResult | null;
 }
 
+/** Snapshot state UI milik satu koneksi (tab query aktif, data grid, tab bawah). */
+export interface ConnUi {
+  activeTabId: string | null;
+  tableData: TableDataView | null;
+  bottomTab: "query" | "table" | "history" | "info";
+  selectedTable: string | null;
+}
+
+/** State bersih utk tampilan saat koneksi baru dibuka (query tab baru, grid kosong). */
+const stashUi = {
+  tableData: null,
+  bottomTab: "query" as const,
+  selectedTable: null,
+};
+
 interface Store {
   connections: LiveConnInfo[];
   activeConnId: string | null;
@@ -156,6 +171,12 @@ interface Store {
   tableData: TableDataView | null;
   bottomTab: "query" | "table" | "history" | "info";
   history: string[];
+  /** state UI per-koneksi (di-restore saat berpindah koneksi aktif) */
+  connUi: Record<string, ConnUi>;
+  /** error runtime terakhir (banner merah) — null jika bersih */
+  appError: string | null;
+  /** ringkasan log error terbaru (terbaru dulu, maks 200) */
+  errorLog: string[];
 
   loadSaved: () => Promise<void>;
   connectAdhoc: (params: any, name: string) => Promise<void>;
@@ -181,9 +202,33 @@ interface Store {
   runQuery: (tabId: string) => Promise<void>;
   saveConn: (conn: SavedConnection, password?: string) => Promise<void>;
   deleteSaved: (id: string) => Promise<void>;
+  setAppError: (msg: string | null) => void;
+  /** catat error ke log file lokal (via backend) + banner UI; return pesan ringkas */
+  logError: (context: string, err: unknown) => void;
+  clearErrorLog: () => void;
 }
 
 let tabCounter = 0;
+
+/** Tulis baris log error ke file log backend (best-effort, tanpa await di caller). */
+function writeBackendLog(line: string) {
+  void invoke("log_error", { line }).catch(() => {
+    /* backend log opsional — abaikan bila command tidak tersedia */
+  });
+}
+
+/** Catat error ke store + file log lokal. Pesan dibatasi 400 char. */
+function pushErrorLog(context: string, err: unknown) {
+  const msg = err instanceof Error ? err.message : String(err);
+  const short = msg.length > 400 ? msg.slice(0, 400) + "…" : msg;
+  const stamp = new Date().toISOString();
+  const line = `[${stamp}] ${context}: ${short}`;
+  writeBackendLog(line);
+  useStore.setState((s) => ({
+    errorLog: [line, ...s.errorLog].slice(0, 200),
+    appError: short,
+  }));
+}
 
 export const useStore = create<Store>((set, get) => ({
   connections: [],
@@ -198,10 +243,17 @@ export const useStore = create<Store>((set, get) => ({
   tableData: null,
   bottomTab: "query",
   history: [],
+  connUi: {},
+  appError: null,
+  errorLog: [],
 
   loadSaved: async () => {
-    const list = await invoke<SavedConnection[]>("list_saved_connections");
-    set({ savedList: list });
+    try {
+      const list = await invoke<SavedConnection[]>("list_saved_connections");
+      set({ savedList: list });
+    } catch (e) {
+      pushErrorLog("loadSaved", e);
+    }
   },
 
   connectAdhoc: async (params, name) => {
@@ -221,28 +273,31 @@ export const useStore = create<Store>((set, get) => ({
     const tabId = crypto.randomUUID();
     // pairing ulang tab sesi yang belum punya koneksi (restore setelah close paksa)
     const restoredTabs = get().queryTabs.filter((t) => !t.connId && t.connName === conn.name);
-    set((s) => ({
-      connections: [...s.connections, conn],
-      activeConnId: id,
-      queryTabs:
-        restoredTabs.length > 0
-          ? s.queryTabs.map((t) => (restoredTabs.some((r) => r.id === t.id) ? { ...t, connId: id } : t))
-          : s.queryTabs.length === 0
-            ? [{
-                id: tabId,
-                connId: id,
-                title: "Query1",
-                text: "-- Tulis SQL di sini, F9 untuk eksekusi\n",
-                result: null,
-              }]
+    set((s) => {
+      // stash UI koneksi aktif lama, tampilkan view bersih utk koneksi baru
+      const prevId = s.activeConnId;
+      const connUi = { ...s.connUi };
+      if (prevId && prevId !== id) {
+        connUi[prevId] = {
+          activeTabId: s.activeQueryTabId,
+          tableData: s.tableData,
+          bottomTab: s.bottomTab,
+          selectedTable: s.selectedTable,
+        };
+      }
+      return {
+        ...stashUi,
+        connUi,
+        activeConnId: id,
+        connections: [...s.connections, conn],
+        queryTabs:
+          restoredTabs.length > 0
+            ? s.queryTabs.map((t) => (restoredTabs.some((r) => r.id === t.id) ? { ...t, connId: id } : t))
             : s.queryTabs,
-      activeQueryTabId:
-        restoredTabs.length > 0
-          ? restoredTabs[0].id
-          : s.queryTabs.length === 0
-            ? tabId
-            : s.activeQueryTabId,
-    }));
+        activeQueryTabId:
+          restoredTabs.length > 0 ? restoredTabs[0].id : s.activeQueryTabId,
+      };
+    });
     await get().refreshConn(id);
   },
 
@@ -264,71 +319,143 @@ export const useStore = create<Store>((set, get) => ({
     const tabId = crypto.randomUUID();
     // pairing ulang tab sesi yang belum punya koneksi (restore setelah close paksa)
     const restoredTabs = get().queryTabs.filter((t) => !t.connId && t.connName === conn.name);
-    set((s) => ({
-      connections: [...s.connections, conn],
-      activeConnId: id,
-      queryTabs:
-        restoredTabs.length > 0
-          ? s.queryTabs.map((t) => (restoredTabs.some((r) => r.id === t.id) ? { ...t, connId: id } : t))
-          : s.queryTabs.length === 0
-            ? [{
-                id: tabId,
-                connId: id,
-                title: "Query1",
-                text: "-- Tulis SQL di sini, F9 untuk eksekusi\n",
-                result: null,
-              }]
-            : s.queryTabs,
-      activeQueryTabId:
-        restoredTabs.length > 0
-          ? restoredTabs[0].id
-          : s.queryTabs.length === 0
-            ? tabId
-            : s.activeQueryTabId,
-    }));
+    set((s) => {
+      // stash UI koneksi aktif lama; koneksi baru mulai dgn Query tab baru
+      const prevId = s.activeConnId;
+      const connUi = { ...s.connUi };
+      if (prevId && prevId !== id) {
+        connUi[prevId] = {
+          activeTabId: s.activeQueryTabId,
+          tableData: s.tableData,
+          bottomTab: s.bottomTab,
+          selectedTable: s.selectedTable,
+        };
+      }
+      const newConnUi = { ...connUi };
+      delete newConnUi[id];
+      return {
+        ...stashUi,
+        connUi: newConnUi,
+        activeConnId: id,
+        connections: [...s.connections, conn],
+        queryTabs:
+          restoredTabs.length > 0
+            ? s.queryTabs.map((t) => (restoredTabs.some((r) => r.id === t.id) ? { ...t, connId: id } : t))
+            : [
+                ...s.queryTabs,
+                {
+                  id: tabId,
+                  connId: id,
+                  title: `Query${++tabCounter}`,
+                  text: "",
+                  result: null,
+                },
+              ],
+        activeQueryTabId:
+          restoredTabs.length > 0 ? restoredTabs[0].id : tabId,
+      };
+    });
     await get().refreshConn(id);
   },
 
   closeConn: async (connId) => {
-    await invoke("disconnect", { id: connId });
-    set((s) => ({
-      connections: s.connections.filter((c) => c.id !== connId),
-      queryTabs: s.queryTabs.filter((t) => t.connId !== connId),
-      activeConnId:
-        s.activeConnId === connId
-          ? s.connections.find((c) => c.id !== connId)?.id ?? null
-          : s.activeConnId,
-    }));
+    try {
+      await invoke("disconnect", { id: connId });
+    } catch (e) {
+      pushErrorLog(`disconnect(${connId})`, e); // koneksi mungkin sudah mati — tetap bersihkan UI
+    }
+    set((s) => {
+      const connections = s.connections.filter((c) => c.id !== connId);
+      const queryTabs = s.queryTabs.filter((t) => t.connId !== connId);
+      const { [connId]: _closed, ...connUi } = s.connUi;
+      if (s.activeConnId !== connId) {
+        return { connections, queryTabs, connUi };
+      }
+      // fokus pindah ke koneksi tersisa → restore snapshot UI-nya
+      const nextId = connections[connections.length - 1]?.id ?? null;
+      const snap = nextId ? connUi[nextId] : undefined;
+      let activeTabId = snap?.activeTabId ?? null;
+      if (!activeTabId && nextId) {
+        activeTabId = queryTabs.find((t) => t.connId === nextId)?.id ?? null;
+      }
+      return {
+        connections,
+        queryTabs,
+        connUi,
+        activeConnId: nextId,
+        activeQueryTabId: activeTabId,
+        tableData: snap?.tableData ?? null,
+        bottomTab: snap?.bottomTab ?? "query",
+        selectedTable: snap?.selectedTable ?? null,
+      };
+    });
   },
 
-  setActiveConn: (connId) => set({ activeConnId: connId }),
+  setActiveConn: (connId) => {
+    const s = get();
+    if (s.activeConnId === connId) return;
+    // simpan snapshot UI koneksi lama
+    const prevId = s.activeConnId;
+    const connUi = { ...s.connUi };
+    if (prevId) {
+      connUi[prevId] = {
+        activeTabId: s.activeQueryTabId,
+        tableData: s.tableData,
+        bottomTab: s.bottomTab,
+        selectedTable: s.selectedTable,
+      };
+    }
+    // restore snapshot UI koneksi baru (fallback: tab pertama milik koneksi tsb)
+    const snap = connUi[connId];
+    let activeTabId = snap?.activeTabId ?? null;
+    if (!activeTabId) {
+      activeTabId = s.queryTabs.find((t) => t.connId === connId)?.id ?? null;
+    }
+    set({
+      connUi,
+      activeConnId: connId,
+      activeQueryTabId: activeTabId,
+      tableData: snap?.tableData ?? null,
+      bottomTab: snap?.bottomTab ?? "query",
+      selectedTable: snap?.selectedTable ?? null,
+    });
+  },
 
   selectDatabase: async (connId, db) => {
-    const objects = await invoke<DbObjects>("list_objects", { id: connId, database: db });
-    let schema: TableSchema[] | null = null;
     try {
-      schema = await invoke<TableSchema[]>("get_schema", { id: connId, database: db });
-    } catch {
-      schema = null; // schema opsional (DB tanpa akses information_schema)
+      const objects = await invoke<DbObjects>("list_objects", { id: connId, database: db });
+      let schema: TableSchema[] | null = null;
+      try {
+        schema = await invoke<TableSchema[]>("get_schema", { id: connId, database: db });
+      } catch {
+        schema = null; // schema opsional (DB tanpa akses information_schema)
+      }
+      set((s) => ({
+        connections: s.connections.map((c) =>
+          c.id === connId ? { ...c, activeDatabase: db, objects, schema } : c
+        ),
+        selectedTable: null,
+      }));
+    } catch (e) {
+      // error list_objects TIDAK boleh silent — tampilkan di UI + log file
+      pushErrorLog(`selectDatabase(${db})`, e);
     }
-    set((s) => ({
-      connections: s.connections.map((c) =>
-        c.id === connId ? { ...c, activeDatabase: db, objects, schema } : c
-      ),
-      selectedTable: null,
-    }));
   },
 
   refreshConn: async (connId) => {
-    const databases = await invoke<string[]>("list_databases", { id: connId });
-    set((s) => ({
-      connections: s.connections.map((c) =>
-        c.id === connId ? { ...c, databases } : c
-      ),
-    }));
-    const conn = get().connections.find((c) => c.id === connId);
-    if (conn?.activeDatabase) {
-      await get().selectDatabase(connId, conn.activeDatabase);
+    try {
+      const databases = await invoke<string[]>("list_databases", { id: connId });
+      set((s) => ({
+        connections: s.connections.map((c) =>
+          c.id === connId ? { ...c, databases } : c
+        ),
+      }));
+      const conn = get().connections.find((c) => c.id === connId);
+      if (conn?.activeDatabase) {
+        await get().selectDatabase(connId, conn.activeDatabase);
+      }
+    } catch (e) {
+      pushErrorLog(`refreshConn(${connId})`, e);
     }
   },
 
@@ -343,20 +470,24 @@ export const useStore = create<Store>((set, get) => ({
 
   loadTableData: async (connId, db, table, offset = 0, limit = 1000) => {
     const effLimit = limit === 0 ? 1_000_000_000 : limit; // 0 = tampilkan semua
-    const result = await invoke<QueryResult>("select_rows", {
-      id: connId,
-      database: db,
-      table,
-      limit: effLimit,
-      offset,
-    });
-    set({
-      tableData: { connId, database: db, table, limit, offset, result },
-      selectedTable: table,
-      statusMessage: result.is_select
-        ? `${table}: ${result.rows.length} baris • ${result.duration_ms} ms`
-        : "",
-    });
+    try {
+      const result = await invoke<QueryResult>("select_rows", {
+        id: connId,
+        database: db,
+        table,
+        limit: effLimit,
+        offset,
+      });
+      set({
+        tableData: { connId, database: db, table, limit, offset, result },
+        selectedTable: table,
+        statusMessage: result.is_select
+          ? `${table}: ${result.rows.length} baris • ${result.duration_ms} ms`
+          : "",
+      });
+    } catch (e) {
+      pushErrorLog(`loadTableData(${db}.${table})`, e);
+    }
   },
 
   setTableOffset: async (offset) => {
@@ -420,12 +551,15 @@ export const useStore = create<Store>((set, get) => ({
 
   closeQueryTab: (tabId) =>
     set((s) => {
+      const closed = s.queryTabs.find((t) => t.id === tabId);
       const tabs = s.queryTabs.filter((t) => t.id !== tabId);
-      return {
-        queryTabs: tabs,
-        activeQueryTabId:
-          s.activeQueryTabId === tabId ? tabs[tabs.length - 1]?.id ?? null : s.activeQueryTabId,
-      };
+      let active = s.activeQueryTabId;
+      if (active === tabId) {
+        // fallback: tab lain milik koneksi yang sama (bukan koneksi lain)
+        const same = closed ? tabs.filter((t) => t.connId === closed.connId) : tabs;
+        active = same[same.length - 1]?.id ?? null;
+      }
+      return { queryTabs: tabs, activeQueryTabId: active };
     }),
 
   setActiveQueryTab: (tabId) => set({ activeQueryTabId: tabId }),
@@ -467,19 +601,36 @@ export const useStore = create<Store>((set, get) => ({
         queryError: String(e),
         bottomTab: "query",
       }));
+      pushErrorLog(`runQuery [${tab.text.trim().slice(0, 120)}]`, e);
     }
   },
 
   saveConn: async (conn, password) => {
-    await invoke("save_connection", { conn });
-    if (conn.save_password && password !== undefined) {
-      await invoke("store_connection_password", { id: conn.id, password });
+    try {
+      await invoke("save_connection", { conn });
+      if (conn.save_password && password !== undefined) {
+        await invoke("store_connection_password", { id: conn.id, password });
+      }
+      await get().loadSaved();
+    } catch (e) {
+      pushErrorLog("saveConn", e);
+      throw e;
     }
-    await get().loadSaved();
   },
 
   deleteSaved: async (id) => {
-    await invoke("delete_connection", { id });
-    await get().loadSaved();
+    try {
+      await invoke("delete_connection", { id });
+      await get().loadSaved();
+    } catch (e) {
+      pushErrorLog("deleteSaved", e);
+      throw e;
+    }
   },
+
+  setAppError: (msg) => set({ appError: msg }),
+
+  logError: (context, err) => pushErrorLog(context, err),
+
+  clearErrorLog: () => set({ errorLog: [], appError: null }),
 }));

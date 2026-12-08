@@ -31,14 +31,15 @@ export default function ObjectBrowser() {
   const { connections, activeConnId, tableFilter, setTableFilter } = useStore();
   const [menu, setMenu] = useState<MenuTarget>(null);
   const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
-  const conn = connections.find((c) => c.id === activeConnId);
-  if (!conn) return null;
 
   /** buka tab Manage Table / Schema Designer (seperti tab query) */
   const openDesigner = (cid: string, db: string, table: string | null, kind: "table-designer" | "schema-designer" = "table-designer") =>
     useStore.getState().openDesignerTab(cid, db, table, kind);
 
-  const f = tableFilter.toLowerCase();
+  const f = tableFilter.trim().toLowerCase();
+
+  /** pencarian berlaku utk database DAN tabel (server dgn banyak database) */
+  const dbMatches = (name: string) => !f || name.toLowerCase().includes(f);
 
   const runSql = async (connId: string, sql: string, refreshDb?: string) => {
     try {
@@ -420,10 +421,20 @@ export default function ObjectBrowser() {
       <div className="ob-header">
         <input
           className="table-search"
-          placeholder="Cari tabel…"
+          placeholder="Cari database / tabel…"
           value={tableFilter}
           onChange={(e) => setTableFilter(e.target.value)}
+          title="Filter daftar database dan object (tabel/view) di tree"
         />
+        {tableFilter && (
+          <button
+            className="search-clear"
+            title="Bersihkan pencarian"
+            onClick={() => setTableFilter("")}
+          >
+            ×
+          </button>
+        )}
       </div>
       <div className="ob-tree">
         {connections.map((c) => (
@@ -442,7 +453,9 @@ export default function ObjectBrowser() {
             </div>
             {c.id === activeConnId && (
               <div className="ob-children">
-                {c.databases.map((db) => (
+                {c.databases
+                  .filter((db) => dbMatches(db))
+                  .map((db) => (
                   <div key={db}>
                     <div
                       className={"ob-node db" + (db === c.activeDatabase ? " active" : "")}

@@ -46,7 +46,7 @@ File installer siap pakai tersedia di folder [`releases/`](releases/) di repo in
 - **Modal Connect** — saat sudah terkoneksi, tombol New Connection menampilkan daftar saved connections + opsi buat baru
 - **SSH tunnel** — password maupun private key; mendukung server SSH lama (algoritma legacy SHA1/RSA/CBC tetap didukung)
 - **SSL/TLS** untuk koneksi langsung
-- **Import koneksi dari SQLyog (.sycs)** — checklist per koneksi; password MySQL & SSH otomatis di-decode lalu disimpan ke OS keyring
+- **Import koneksi dari SQLyog (.sycs)** — checklist per koneksi; 
 - **Export koneksi ke .sycs** — kompatibel dua arah dengan SQLyog
 
 #### SQL Editor
@@ -169,7 +169,7 @@ Ready-to-use installers are available in the [`releases/`](releases/) folder in 
 - **Connect modal** — when already connected, the New Connection button shows the saved connections list plus a create-new option
 - **SSH tunnel** — password or private key; supports legacy SSH servers (SHA1/RSA/CBC algorithms)
 - **SSL/TLS** for direct connections
-- **Import connections from SQLyog (.sycs)** — per-connection checklist; MySQL & SSH passwords auto-decoded and stored in the OS keyring
+- **Import connections from SQLyog (.sycs)** — per-connection checklist;
 - **Export connections to .sycs** — two-way compatible with SQLyog
 
 #### SQL Editor

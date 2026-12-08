@@ -1,0 +1,72 @@
+name: Build Release
+
+# Build installer semua platform saat push tag v* atau manual dari tab Actions.
+# Hasil build otomatis masuk ke GitHub Releases.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows x64 (NSIS + MSI)
+          - platform: windows-latest
+            args: ""
+          # macOS Apple Silicon (M1/M2/M3/M4)
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+          # macOS Intel
+          - platform: macos-latest
+            args: "--target x86_64-apple-darwin"
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      # macOS: tanpa codesign (unsigned). User perlu right-click > Open saat pertama jalankan.
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build app
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "OpenSyog ${{ github.ref_name }}"
+          releaseBody: |
+            Installer OpenSyog ${{ github.ref_name }}.
+
+            ## Download sesuai platform
+            - **Windows**: `*-setup.exe` (NSIS) atau `*.msi`
+            - **macOS Apple Silicon (M1/M2/M3/M4)**: `*aarch64.dmg`
+            - **macOS Intel**: `*x64.dmg`
+
+            > macOS: aplikasi unsigned — klik kanan > Open saat pertama dijalankan.
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}

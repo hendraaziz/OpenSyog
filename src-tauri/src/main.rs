@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Manager, State};
 use tokio::sync::Mutex;
 
 pub mod mysql_db;
@@ -496,6 +496,26 @@ fn main() {
     run()
 }
 
+/// Tulis baris log error ke file log lokal (app_data_dir/opensyog.log).
+/// Best-effort: gagal menulis tidak boleh menjatuhkan aplikasi.
+#[tauri::command]
+fn log_error(app: tauri::AppHandle, line: String) -> Result<String, String> {
+    use std::io::Write;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app_data_dir: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("opensyog.log");
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
+    writeln!(f, "{line}").map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -528,6 +548,7 @@ pub fn run() {
             sycs_export,
             dump_table,
             import_csv,
+            log_error,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

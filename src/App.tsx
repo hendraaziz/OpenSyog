@@ -15,6 +15,7 @@ export default function App() {
   const [editConn, setEditConn] = useState<SavedConnection | null>(null);
   const [userMgmt, setUserMgmt] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [logOpen, setLogOpen] = useState(false);
   // tinggi editor query (px) — bisa ditarik via splitter
   const [editorH, setEditorH] = useState<number | null>(null);
   const centerRef = useRef<HTMLDivElement>(null);
@@ -33,6 +34,9 @@ export default function App() {
     tableData,
     history,
     statusMessage,
+    appError,
+    setAppError,
+    errorLog,
   } = useStore();
 
   useEffect(() => {
@@ -119,7 +123,25 @@ export default function App() {
         ))}
       </div>
 
-      {error && <div className="error-banner">{error}</div>}
+      {(error || appError) && (
+        <div className="error-banner">
+          <span className="eb-msg">{appError ?? error}</span>
+          <span className="spacer" />
+          <button className="mini" onClick={() => setLogOpen(true)} title="Lihat log error lengkap">
+            Log
+          </button>
+          <button
+            className="mini"
+            title="Tutup banner"
+            onClick={() => {
+              setAppError(null);
+              setError(null);
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {connections.length === 0 ? (
         <div className="welcome">
@@ -279,12 +301,12 @@ export default function App() {
       {dialogOpen && <ConnectionDialog onClose={() => setDialogOpen(false)} />}
       {connectModal && (
         <div className="modal-backdrop" onClick={() => setConnectModal(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <div className="modal connect-picker" onClick={(e) => e.stopPropagation()}>
             <h2>Connect to Database</h2>
             {savedList.length === 0 ? (
               <p className="muted">Belum ada koneksi tersimpan.</p>
             ) : (
-              <div className="saved-list" style={{ marginTop: 8, minWidth: 420 }}>
+              <div className="saved-list">
                 {savedList.map((sc) => (
                   <div
                     key={sc.id}
@@ -294,10 +316,10 @@ export default function App() {
                       await doConnectSaved(sc.id);
                     }}
                   >
-                    {sc.db_type === "mysql" ? "🐬" : "🐘"} {sc.name}
-                    {sc.ssh && <span className="tag">SSH</span>}
-                    <span className="muted">
-                      {sc.host}:{sc.port}
+                    <span className="conn-main">
+                      {sc.db_type === "mysql" ? "🐬" : "🐘"}
+                      <span className="conn-name" title={sc.name}>{sc.name}</span>
+                      {sc.ssh && <span className="tag">SSH</span>}
                     </span>
                     <span className="saved-actions">
                       <button
@@ -312,6 +334,10 @@ export default function App() {
                         Edit
                       </button>
                     </span>
+                    <span className="muted" title={`${sc.host}:${sc.port}`}>
+                      {sc.host}:{sc.port}
+                    </span>
+                    <span />
                   </div>
                 ))}
               </div>
@@ -336,6 +362,29 @@ export default function App() {
           edit={editConn}
           onClose={() => setEditConn(null)}
         />
+      )}
+      {logOpen && (
+        <div className="modal-backdrop" onClick={() => setLogOpen(false)}>
+          <div className="modal log-viewer-modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Error Log</h2>
+            <p className="muted" style={{ fontSize: 12 }}>
+              Log juga tersimpan di file lokal: <code>%APPDATA%\OpenSyog\opensyog.log</code>
+            </p>
+            <div className="log-viewer">
+              {errorLog.length === 0 ? (
+                <p className="muted">Belum ada error yang tercatat.</p>
+              ) : (
+                errorLog.map((line, i) => (
+                  <div key={i} className="log-line">{line}</div>
+                ))
+              )}
+            </div>
+            <div className="modal-actions">
+              <button onClick={() => useStore.getState().clearErrorLog()}>Clear Log</button>
+              <button className="primary" onClick={() => setLogOpen(false)}>Close</button>
+            </div>
+          </div>
+        </div>
       )}
       {userMgmt && <UserManagement onClose={() => setUserMgmt(false)} />}
       {transferMode && <ConnTransfer mode={transferMode} onClose={() => setTransferMode(null)} />}
