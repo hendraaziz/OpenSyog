@@ -5,6 +5,7 @@ use mysql_async::{Conn as MysqlRawConn, OptsBuilder, Row, SslOpts, Value};
 pub struct MysqlConn {
     conn: MysqlRawConn,
     opts: mysql_async::Opts,
+    current_db: Option<String>,
 }
 
 fn build_opts(p: &ConnParams) -> OptsBuilder {
@@ -58,16 +59,34 @@ impl MysqlConn {
         let conn = MysqlRawConn::new(opts.clone())
             .await
             .map_err(|e| format!("MySQL connect failed: {e}"))?;
-        Ok(Self { conn, opts })
+        Ok(Self { conn, opts, current_db: p.database.clone() })
+    }
+
+    /// Set database default (USE db) agar query tanpa prefix db bisa jalan.
+    /// Disimpan agar ter-apply ulang otomatis setelah reconnect.
+    pub async fn use_database(&mut self, db: &str) -> Result<(), String> {
+        self.ensure_alive().await?;
+        let esc = db.replace('`', "``");
+        self.conn
+            .query_drop(format!("USE `{esc}`"))
+            .await
+            .map_err(|e| format!("USE {db} gagal: {e}"))?;
+        self.current_db = Some(db.to_string());
+        Ok(())
     }
 
     /// Pastikan koneksi hidup; bila server sudah menutup (idle / wait_timeout),
     /// bangun ulang koneksi sekali agar query berikutnya tidak kena "broken pipe".
+    /// Setelah reconnect, database default (USE) dipasang ulang.
     async fn ensure_alive(&mut self) -> Result<(), String> {
         if self.conn.ping().await.is_err() {
             self.conn = MysqlRawConn::new(self.opts.clone())
                 .await
                 .map_err(|e| format!("MySQL reconnect failed: {e}"))?;
+            if let Some(db) = self.current_db.clone() {
+                let esc = db.replace('`', "``");
+                let _ = self.conn.query_drop(format!("USE `{esc}`")).await;
+            }
         }
         Ok(())
     }
@@ -213,10 +232,10 @@ impl MysqlConn {
     pub async fn table_schemas(&mut self, database: &str) -> Result<Vec<TableSchema>, String> {
         self.ensure_alive().await?;
         use super::ForeignKeyInfo;
-        let cols: Vec<(String, String, String, String, Option<String>, String, Option<String>)> = self
+        let cols: Vec<(String, String, String, String, Option<String>, String, Option<String>, Option<String>)> = self
             .conn
             .query(format!(
-                "SELECT table_name, column_name, data_type, is_nullable, column_key, column_type, column_comment \
+                "SELECT table_name, column_name, data_type, is_nullable, column_key, column_type, column_comment, column_default \
                  FROM information_schema.columns WHERE table_schema='{database}' \
                  ORDER BY table_name, ordinal_position"
             ))
@@ -244,13 +263,13 @@ impl MysqlConn {
             .map_err(|e| e.to_string())?;
 
         let mut schemas: Vec<TableSchema> = Vec::new();
-        for (t, name, data_type, nullable, key, col_type, comment) in cols {
+        for (t, name, _data_type, nullable, key, col_type, comment, default) in cols {
             let ci = ColumnInfo {
                 name,
                 data_type: col_type, // full type dgn panjang: varchar(255)
                 nullable: nullable == "YES",
                 key: key.unwrap_or_default(),
-                default: None,
+                default,
                 comment,
             };
             match schemas.last_mut() {

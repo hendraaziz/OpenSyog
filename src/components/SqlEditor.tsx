@@ -1,10 +1,13 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EditorView, keymap } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
 import { sql } from "@codemirror/lang-sql";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { autocompletion } from "@codemirror/autocomplete";
-import { useStore } from "../store";
+import { useStore, QueryTab } from "../store";
+import { setEditorView } from "../editorBridge";
+import { save } from "@tauri-apps/plugin-dialog";
+import { writeTextFile } from "@tauri-apps/plugin-fs";
 import TableDesigner from "./TableDesigner";
 import SchemaDesigner from "./SchemaDesigner";
 
@@ -40,7 +43,14 @@ export default function SqlEditor() {
   const viewRef = useRef<EditorView | null>(null);
   const activeTabId = useStore((s) => s.activeQueryTabId);
   const tab = useStore((s) => s.queryTabs.find((t) => t.id === s.activeQueryTabId));
-  const tabs = useStore((s) => s.queryTabs);
+  const activeConnId = useStore((s) => s.activeConnId);
+  // filter di luar selektor: selektor yang mengembalikan array baru tiap render
+  // memicu infinite re-render (useSyncExternalStore)
+  const tabs = useStore((s) => s.queryTabs).filter((t) => t.connId === activeConnId);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameVal, setRenameVal] = useState("");
+  const [closing, setClosing] = useState<QueryTab | null>(null);
+  const PLACEHOLDER = "-- Tulis SQL di sini, F9 untuk eksekusi";
 
   // (re)create editor saat ganti tab aktif (skip tab designer — editor tidak dirender)
   useEffect(() => {
@@ -159,9 +169,11 @@ export default function SqlEditor() {
       }),
     });
     viewRef.current = view;
+    setEditorView(view);
     return () => {
       view.destroy();
       viewRef.current = null;
+      setEditorView(null);
     };
   }, [activeTabId, tab?.connId]);
 
@@ -173,23 +185,57 @@ export default function SqlEditor() {
             key={t.id}
             className={"tab" + (t.id === activeTabId ? " active" : "") + (t.kind ? " designer" : "")}
             onClick={() => useStore.getState().setActiveQueryTab(t.id)}
+            onDoubleClick={() => {
+              if (t.kind) return;
+              setRenaming(t.id);
+              setRenameVal(t.title);
+            }}
+            title="Klik ganda untuk ganti nama tab"
           >
-            {t.kind === "schema-designer" ? "⬚ " : t.kind ? "✎ " : ""}{t.title}
+            {t.kind === "schema-designer" ? "⬚ " : t.kind ? "✎ " : ""}
+            {renaming === t.id ? (
+              <input
+                className="tab-rename"
+                autoFocus
+                value={renameVal}
+                onChange={(e) => setRenameVal(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    if (renameVal.trim())
+                      useStore.getState().renameQueryTab(t.id, renameVal.trim());
+                    setRenaming(null);
+                  } else if (e.key === "Escape") {
+                    setRenaming(null);
+                  }
+                }}
+                onBlur={() => {
+                  if (renameVal.trim())
+                    useStore.getState().renameQueryTab(t.id, renameVal.trim());
+                  setRenaming(null);
+                }}
+              />
+            ) : (
+              t.title
+            )}
             <button
               className="chip-x"
               onClick={(e) => {
                 e.stopPropagation();
-                useStore.getState().closeQueryTab(t.id);
+                const txt = t.text.trim();
+                const meaningful = !t.kind && txt !== "" && txt !== PLACEHOLDER;
+                if (meaningful) setClosing(t);
+                else useStore.getState().closeQueryTab(t.id);
               }}
             >
               ×
             </button>
           </span>
         ))}
-        {tab && tab.connId && (
+        {activeConnId && (
           <button
             className="tab-add"
-            onClick={() => useStore.getState().newQueryTab(tab.connId)}
+            onClick={() => useStore.getState().newQueryTab(activeConnId)}
             title="Ctrl+T"
           >
             +
@@ -213,6 +259,42 @@ export default function SqlEditor() {
         )
       ) : (
         <div ref={ref} className="editor-body" />
+      )}
+      {closing && (
+        <div className="modal-backdrop" onClick={() => setClosing(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Tutup tab "{closing.title}"?</h2>
+            <p className="hint">Tab ini berisi query yang belum disimpan.</p>
+            <div className="modal-actions">
+              <button onClick={() => setClosing(null)}>Batal</button>
+              <button
+                onClick={async () => {
+                  const path = await save({
+                    title: "Simpan query",
+                    defaultPath: `${closing.title}.sql`,
+                    filters: [{ name: "SQL", extensions: ["sql"] }],
+                  });
+                  if (path) {
+                    await writeTextFile(path as string, closing.text);
+                    useStore.getState().closeQueryTab(closing.id);
+                    setClosing(null);
+                  }
+                }}
+              >
+                Simpan ke file…
+              </button>
+              <button
+                className="danger"
+                onClick={() => {
+                  useStore.getState().closeQueryTab(closing.id);
+                  setClosing(null);
+                }}
+              >
+                Tutup tanpa simpan
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

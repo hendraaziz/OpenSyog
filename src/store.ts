@@ -198,6 +198,7 @@ interface Store {
   openDesignerTab: (connId: string, db: string, table: string | null, kind: "table-designer" | "schema-designer") => void;
   closeQueryTab: (tabId: string) => void;
   setActiveQueryTab: (tabId: string) => void;
+  renameQueryTab: (tabId: string, title: string) => void;
   setQueryText: (tabId: string, text: string) => void;
   runQuery: (tabId: string) => Promise<void>;
   saveConn: (conn: SavedConnection, password?: string) => Promise<void>;
@@ -206,9 +207,15 @@ interface Store {
   /** catat error ke log file lokal (via backend) + banner UI; return pesan ringkas */
   logError: (context: string, err: unknown) => void;
   clearErrorLog: () => void;
+  promptState: { title: string; value: string } | null;
+  askInput: (title: string, def?: string) => Promise<string | null>;
+  setPromptValue: (v: string) => void;
+  promptSubmit: () => void;
+  promptCancel: () => void;
 }
 
 let tabCounter = 0;
+let promptResolver: ((v: string | null) => void) | null = null;
 
 /** Tulis baris log error ke file log backend (best-effort, tanpa await di caller). */
 function writeBackendLog(line: string) {
@@ -246,6 +253,7 @@ export const useStore = create<Store>((set, get) => ({
   connUi: {},
   appError: null,
   errorLog: [],
+  promptState: null,
 
   loadSaved: async () => {
     try {
@@ -436,6 +444,12 @@ export const useStore = create<Store>((set, get) => ({
         ),
         selectedTable: null,
       }));
+      // set database default di koneksi (USE db) agar query tanpa prefix db jalan
+      try {
+        await invoke("use_database", { id: connId, database: db });
+      } catch {
+        /* use_database opsional (mis. Postgres) */
+      }
     } catch (e) {
       // error list_objects TIDAK boleh silent — tampilkan di UI + log file
       pushErrorLog(`selectDatabase(${db})`, e);
@@ -510,6 +524,24 @@ export const useStore = create<Store>((set, get) => ({
 
   setStatus: (msg) => set({ statusMessage: msg }),
 
+  askInput: (title, def = "") =>
+    new Promise<string | null>((resolve) => {
+      promptResolver = resolve;
+      set({ promptState: { title, value: def } });
+    }),
+  setPromptValue: (v) => set((s) => (s.promptState ? { promptState: { ...s.promptState, value: v } } : {})),
+  promptSubmit: () => {
+    const st = get().promptState;
+    const r = promptResolver; promptResolver = null;
+    set({ promptState: null });
+    r?.(st ? st.value : null);
+  },
+  promptCancel: () => {
+    const r = promptResolver; promptResolver = null;
+    set({ promptState: null });
+    r?.(null);
+  },
+
   newQueryTab: (connId) => {
     tabCounter += 1;
     const tab: QueryTab = {
@@ -567,6 +599,11 @@ export const useStore = create<Store>((set, get) => ({
   setQueryText: (tabId, text) =>
     set((s) => ({
       queryTabs: s.queryTabs.map((t) => (t.id === tabId ? { ...t, text } : t)),
+    })),
+
+  renameQueryTab: (tabId, title) =>
+    set((s) => ({
+      queryTabs: s.queryTabs.map((t) => (t.id === tabId ? { ...t, title } : t)),
     })),
 
   runQuery: async (tabId) => {

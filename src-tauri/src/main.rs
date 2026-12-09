@@ -261,6 +261,18 @@ async fn test_connection(params: ConnParams) -> Result<String, String> {
     })
 }
 
+/// Set database default (USE) pada koneksi aktif agar query tanpa prefix db jalan.
+#[tauri::command]
+async fn use_database(id: String, database: String, state: State<'_, AppState>) -> Result<(), String> {
+    let conn = get_conn(&id, &state).await?;
+    let mut live = conn.lock().await;
+    match &mut live.conn {
+        Conn::Mysql(c) => c.use_database(&database).await,
+        // Postgres: database = koneksi tersendiri; tidak ada 'USE' runtime di sini.
+        Conn::Postgres(_) => Ok(()),
+    }
+}
+
 #[tauri::command]
 async fn disconnect(id: String, state: State<'_, AppState>) -> Result<(), String> {
     let removed = state.connections.lock().await.remove(&id);
@@ -539,6 +551,7 @@ pub fn run() {
             connect,
             connect_saved,
             test_connection,
+            use_database,
             disconnect,
             execute,
             list_databases,

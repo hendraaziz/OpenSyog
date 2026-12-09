@@ -39,8 +39,8 @@ export default function MenuBar() {
     );
   };
 
-  const promptDb = () => {
-    const name = window.prompt("Nama database baru:");
+  const promptDb = async () => {
+    const name = await useStore.getState().askInput("Nama database baru:");
     if (!name || !activeConn) return;
     const q = activeConn.dbType === "mysql" ? `\`${name}\`` : `"${name}"`;
     run(`CREATE DATABASE ${q}`);

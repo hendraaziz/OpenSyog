@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { useStore } from "../store";
+import { insertAtCursor } from "../editorBridge";
+import { confirm as tauriConfirm } from "@tauri-apps/plugin-dialog";
 import ContextMenu, { MenuItem } from "./ContextMenu";
 
 const GROUPS: { key: keyof DbObjects; label: string; icon: string }[] = [
@@ -41,6 +43,15 @@ export default function ObjectBrowser() {
   /** pencarian berlaku utk database DAN tabel (server dgn banyak database) */
   const dbMatches = (name: string) => !f || name.toLowerCase().includes(f);
 
+  /** sisipkan teks ke editor query aktif (fallback: append ke tab aktif) */
+  const insertToQuery = (text: string) => {
+    if (!insertAtCursor(text)) {
+      const st = useStore.getState();
+      const t = st.queryTabs.find((x) => x.id === st.activeQueryTabId);
+      if (t && !t.kind) st.setQueryText(t.id, t.text + text);
+    }
+  };
+
   /** state buka/tutup node tree (db / group / tabel) */
   const [openState, setOpenState] = useState<Record<string, boolean>>({});
   const isOpen = (key: string, def: boolean) =>
@@ -62,7 +73,7 @@ export default function ObjectBrowser() {
     }
   };
 
-  const confirm = (msg: string) => window.confirm(msg);
+  const confirm = (msg: string) => tauriConfirm(msg);
 
   const groupMenu = (target: Extract<MenuTarget, { kind: "group" }>): MenuItem[] => {
     const { connId, db, group } = target;
@@ -192,8 +203,8 @@ export default function ObjectBrowser() {
       },
       {
         label: "Create Database…",
-        onClick: () => {
-          const name = window.prompt("Nama database baru:");
+        onClick: async () => {
+          const name = await useStore.getState().askInput("Nama database baru:");
           if (name)
             runSql(
               connId,
@@ -207,9 +218,9 @@ export default function ObjectBrowser() {
       },
       {
         label: "Drop Database",
-        onClick: () => {
+        onClick: async () => {
           if (
-            confirm(
+            await confirm(
               `Yakin hapus database ${db} beserta SELURUH isinya? Tidak bisa dibatalkan!`
             )
           )
@@ -299,8 +310,8 @@ export default function ObjectBrowser() {
         { separator: true, label: "" },
         {
           label: "Rename Table…",
-          onClick: () => {
-            const name = window.prompt(`Rename ${table} menjadi:`);
+          onClick: async () => {
+            const name = await useStore.getState().askInput(`Rename ${table} menjadi:`);
             if (name)
               runSql(
                 connId,
@@ -311,8 +322,8 @@ export default function ObjectBrowser() {
         },
         {
           label: "Duplicate Table…",
-          onClick: () => {
-            const name = window.prompt(`Duplikat ${table} menjadi:`, `${table}_copy`);
+          onClick: async () => {
+            const name = await useStore.getState().askInput(`Duplikat ${table} menjadi:`, `${table}_copy`);
             if (!name) return;
             const nq = isMysql ? `\`${name}\`` : `"${name}"`;
             if (isMysql) {
@@ -325,15 +336,15 @@ export default function ObjectBrowser() {
         },
         {
           label: "Truncate Table",
-          onClick: () => {
-            if (confirm(`Kosongkan semua data di ${table}?`))
+          onClick: async () => {
+            if (await confirm(`Kosongkan semua data di ${table}?`))
               runSql(connId, `TRUNCATE TABLE ${fq}`, db);
           },
         },
         {
           label: "Drop Table",
-          onClick: () => {
-            if (confirm(`Hapus tabel ${table}? Struktur & data hilang!`))
+          onClick: async () => {
+            if (await confirm(`Hapus tabel ${table}? Struktur & data hilang!`))
               runSql(connId, `DROP TABLE ${fq}`, db);
           },
         }
@@ -368,8 +379,8 @@ export default function ObjectBrowser() {
         },
         {
           label: `Drop ${typeLabel}`,
-          onClick: () => {
-            if (confirm(`Hapus ${typeLabel} ${table}?`))
+          onClick: async () => {
+            if (await confirm(`Hapus ${typeLabel} ${table}?`))
               runSql(connId, `DROP ${typeKw} ${fq}`, db);
           },
         }
@@ -385,8 +396,8 @@ export default function ObjectBrowser() {
       },
       {
         label: "Copy as INSERT…",
-        onClick: () => {
-          const cols = window.prompt("Kolom (koma) atau kosong utk semua:");
+        onClick: async () => {
+          const cols = await useStore.getState().askInput("Kolom (koma) atau kosong utk semua:");
           const cstr = cols ? ` (${cols})` : "";
           navigator.clipboard.writeText(
             `INSERT INTO ${fq}${cstr} VALUES ();`
@@ -432,9 +443,9 @@ export default function ObjectBrowser() {
           });
           if (!path || typeof path !== "string") return;
           if (
-            !confirm(
+            !(await confirm(
               `Insert semua baris CSV ke ${fq}? Header CSV harus sama dengan kolom tabel.`
-            )
+            ))
           )
             return;
           try {
@@ -516,6 +527,7 @@ export default function ObjectBrowser() {
                     <div
                       className={"ob-node db" + (db === c.activeDatabase ? " active" : "")}
                       onClick={() => useStore.getState().selectDatabase(c.id, db)}
+                      onDoubleClick={() => insertToQuery(db + " ")}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -581,6 +593,7 @@ export default function ObjectBrowser() {
                                         ? useStore.getState().selectTable(c.id, name)
                                         : undefined
                                     }
+                                    onDoubleClick={() => insertToQuery(name + " ")}
                                     onContextMenu={(e) => {
                                       e.preventDefault();
                                       e.stopPropagation();
@@ -611,7 +624,7 @@ export default function ObjectBrowser() {
                                         </div>
                                       )}
                                       {cols.map((col) => (
-                                        <div key={col.name} className="ob-node col" title={col.data_type}>
+                                        <div key={col.name} className="ob-node col" title={col.data_type} onDoubleClick={() => insertToQuery(col.name + " ")}>
                                           <span className="ob-tri ob-tri-empty" />
                                           {col.key === "PRI" ? "🔑" : "•"} {col.name}{" "}
                                           <span className="col-type">{col.data_type}</span>

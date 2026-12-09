@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore, SavedConnection } from "./store";
+import { confirm as tauriConfirm } from "@tauri-apps/plugin-dialog";
 import ObjectBrowser from "./components/ObjectBrowser";
 import SqlEditor from "./components/SqlEditor";
 import DataGrid from "./components/DataGrid";
@@ -37,6 +38,7 @@ export default function App() {
     appError,
     setAppError,
     errorLog,
+    promptState,
   } = useStore();
 
   useEffect(() => {
@@ -174,9 +176,9 @@ export default function App() {
                     <button
                       className="mini danger"
                       title="Hapus koneksi tersimpan"
-                      onClick={(e) => {
+                      onClick={async (e) => {
                         e.stopPropagation();
-                        if (window.confirm(`Hapus koneksi tersimpan "${sc.name}"?`)) {
+                        if (await tauriConfirm(`Hapus koneksi tersimpan "${sc.name}"?`)) {
                           useStore.getState().deleteSaved(sc.id);
                         }
                       }}
@@ -388,6 +390,27 @@ export default function App() {
       )}
       {userMgmt && <UserManagement onClose={() => setUserMgmt(false)} />}
       {transferMode && <ConnTransfer mode={transferMode} onClose={() => setTransferMode(null)} />}
+      {promptState && (
+        <div className="modal-backdrop" onClick={() => useStore.getState().promptCancel()}>
+          <div className="modal prompt-modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{promptState.title}</h2>
+            <input
+              autoFocus
+              className="prompt-input"
+              value={promptState.value}
+              onChange={(e) => useStore.getState().setPromptValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") useStore.getState().promptSubmit();
+                if (e.key === "Escape") useStore.getState().promptCancel();
+              }}
+            />
+            <div className="modal-actions">
+              <button onClick={() => useStore.getState().promptCancel()}>Batal</button>
+              <button className="primary" onClick={() => useStore.getState().promptSubmit()}>OK</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

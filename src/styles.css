@@ -671,3 +671,17 @@ th[title*="sort"] { cursor: pointer; }
 .filter-on { border-color: #2e7d32 !important; color: #2e7d32; font-weight: 600; }
 .filter-row { margin-bottom: 6px; gap: 6px; }
 .filter-row select { padding: 3px; font-size: 12px; }
+.tab-rename { width: 100px; font: inherit; border: 1px solid var(--accent); border-radius: 2px; padding: 0 3px; }
+.insert-fields { max-height: 50vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.insert-row { align-items: center; gap: 8px; }
+.insert-label { width: 190px; flex: 0 0 auto; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.insert-label .req { color: #c0392b; font-weight: 700; }
+.nullchk { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; flex: 0 0 auto; }
+.grid-scroll:focus { outline: none; }
+.grid-scroll td.cell-sel { background: #cfe3ff; }
+.modal-actions .danger { color: #c0392b; }
+.pending-row { background: #fffbe6; }
+.pending-row .pending-input { width: 100%; box-sizing: border-box; border: 1px solid #e0c200; background: #fffef5; font: inherit; padding: 1px 3px; }
+.pending-unset { color: var(--muted); font-style: italic; }
+.null-tag { color: var(--muted); font-style: italic; }
+.prompt-input { width: 100%; box-sizing: border-box; font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 3px; margin: 8px 0; }

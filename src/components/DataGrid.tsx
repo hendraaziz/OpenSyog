@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
+import { save, confirm as tauriConfirm } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { useStore, QueryResult, TableSchema } from "../store";
 
@@ -54,6 +54,13 @@ export default function DataGrid(props: Props) {
   interface FilterCond { col: string; op: string; value: string }
   const [filters, setFilters] = useState<FilterCond[]>([]);
   const [showFilter, setShowFilter] = useState(false);
+  const [insertModal, setInsertModal] = useState<Record<string, { value: string; isNull: boolean }> | null>(null);
+  const [cellSel, setCellSel] = useState<{ r1: number; c1: number; r2: number; c2: number } | null>(null);
+  const draggingRef = useRef(false);
+  type PCell = { set: boolean; value: string | null };
+  const [pending, setPending] = useState<PCell[][]>([]);
+  const [activePending, setActivePending] = useState<{ row: number; col: number } | null>(null);
+  const [pendingEdit, setPendingEdit] = useState<{ row: number; col: number } | null>(null);
 
   // ===== virtualisasi render: hanya render baris yang terlihat (fix freeze saat "Semua") =====
   const gridRef = useRef<HTMLDivElement>(null);
@@ -84,6 +91,10 @@ export default function DataGrid(props: Props) {
     setEdit(null);
     setSort(null);
     setFilters([]);
+    setCellSel(null);
+    setPending([]);
+    setActivePending(null);
+    setPendingEdit(null);
   }, [props.result, tab?.result, props.tableName, props.offset, props.limit]);
 
   // deteksi kolom PK utk UPDATE/DELETE
@@ -183,7 +194,7 @@ export default function DataGrid(props: Props) {
 
   const deleteRows = async (idxs: number[]) => {
     if (!result || !editable || idxs.length === 0) return;
-    if (!window.confirm(`Hapus ${idxs.length} baris dari tabel?`)) return;
+    if (!(await tauriConfirm(`Hapus ${idxs.length} baris dari tabel?`))) return;
     for (const i of idxs) {
       const sql = `DELETE FROM ${quote(String(props.database))}.${quote(String(props.tableName))} WHERE ${whereForRow(result.rows[i])}`;
       try {
@@ -197,13 +208,37 @@ export default function DataGrid(props: Props) {
     if (props.onRefresh) props.onRefresh();
   };
 
-  const insertRow = async () => {
+  const openInsert = () => {
     if (!result || !editable) return;
-    const cols = result.columns.map((c) => quote(c)).join(", ");
-    const sql = `INSERT INTO ${quote(String(props.database))}.${quote(String(props.tableName))} (${cols}) VALUES (${result.columns.map(() => "DEFAULT").join(", ")})`;
+    const init: Record<string, { value: string; isNull: boolean }> = {};
+    result.columns.forEach((c) => {
+      init[c] = { value: "", isNull: false };
+    });
+    setInsertModal(init);
+  };
+
+  const submitInsert = async () => {
+    if (!result || !insertModal) return;
+    const cols: string[] = [];
+    const vals: string[] = [];
+    for (const c of result.columns) {
+      const fld = insertModal[c];
+      if (fld.isNull) {
+        cols.push(quote(c));
+        vals.push("NULL");
+      } else if (fld.value !== "") {
+        cols.push(quote(c));
+        vals.push(sqlValue(fld.value));
+      }
+      // kosong & bukan NULL -> dilewati agar DB pakai default / auto-increment
+    }
+    const colSql = cols.length ? `(${cols.join(", ")})` : "()";
+    const valSql = cols.length ? `(${vals.join(", ")})` : "()";
+    const sql = `INSERT INTO ${quote(String(props.database))}.${quote(String(props.tableName))} ${colSql} VALUES ${valSql}`;
     try {
       await invoke("execute", { id: props.connId, sql });
-      useStore.setState({ statusMessage: "1 row inserted (default values)" });
+      useStore.setState({ statusMessage: "1 baris ditambahkan" });
+      setInsertModal(null);
       if (props.onRefresh) props.onRefresh();
     } catch (e: any) {
       alert(`Insert gagal: ${e}`);
@@ -361,6 +396,209 @@ export default function DataGrid(props: Props) {
   const vEnd = Math.min(total, vStart + Math.ceil(viewH / ROW_H) + 30);
   const renderedRows = viewRows.slice(vStart, vEnd);
 
+  // ===== seleksi sel ala Excel: block, copy (TSV), paste (update) =====
+  const inSel = (i: number, j: number) => {
+    if (!cellSel) return false;
+    const rmin = Math.min(cellSel.r1, cellSel.r2), rmax = Math.max(cellSel.r1, cellSel.r2);
+    const cmin = Math.min(cellSel.c1, cellSel.c2), cmax = Math.max(cellSel.c1, cellSel.c2);
+    return i >= rmin && i <= rmax && j >= cmin && j <= cmax;
+  };
+  const buildSelTsv = () => {
+    if (!cellSel || !result) return "";
+    const rmin = Math.min(cellSel.r1, cellSel.r2), rmax = Math.max(cellSel.r1, cellSel.r2);
+    const cmin = Math.min(cellSel.c1, cellSel.c2), cmax = Math.max(cellSel.c1, cellSel.c2);
+    const lines: string[] = [];
+    for (let i = rmin; i <= rmax; i++) {
+      const r = viewRows[i];
+      if (!r) continue;
+      const cells: string[] = [];
+      for (let j = cmin; j <= cmax; j++) cells.push(r[j] === null ? "" : String(r[j]));
+      lines.push(cells.join("\t"));
+    }
+    return lines.join("\n");
+  };
+  const handleGridCopy = (e: any) => {
+    if (edit || !cellSel) return; // saat edit sel: copy normal
+    const tsv = buildSelTsv();
+    if (!tsv) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", tsv);
+    useStore.setState({ statusMessage: "Sel disalin (TSV)" });
+  };
+  const handleGridPaste = async (e: any) => {
+    if (edit || pendingEdit || !editable || !result) return;
+    const text: string = e.clipboardData.getData("text/plain");
+    if (!text) return;
+    e.preventDefault();
+    const matrix = text.replace(/\r/g, "").replace(/\n+$/, "").split("\n").map((l) => l.split("\t"));
+    const blank = (): PCell[] => result.columns.map(() => ({ set: false, value: null }));
+    if (activePending) {
+      // BARIS BARU: isi/buat mulai sel pending aktif (multi-baris boleh)
+      const r0 = activePending.row, c0 = activePending.col;
+      setPending((pv) => {
+        const next = pv.map((r) => r.map((c) => ({ ...c })));
+        for (let dr = 0; dr < matrix.length; dr++) {
+          const ri = r0 + dr;
+          while (next.length <= ri) next.push(blank());
+          for (let dc = 0; dc < matrix[dr].length; dc++) {
+            const cj = c0 + dc;
+            if (cj >= result.columns.length) break;
+            next[ri][cj] = { set: true, value: matrix[dr][dc] };
+          }
+        }
+        return next;
+      });
+      useStore.setState({ statusMessage: `${matrix.length} baris baru diisi dari paste` });
+    } else if (cellSel && Math.min(cellSel.r1, cellSel.r2) < viewRows.length) {
+      // DATA LAMA: tindih HANYA baris aktif (satu baris), mulai kolom aktif
+      if (pkColumns.length === 0) { alert("Paste update butuh primary key pada tabel ini."); return; }
+      const i = cellSel.r2;
+      const c0 = cellSel.c2;
+      const row = viewRows[i];
+      const line = matrix[0] ?? [];
+      const sets: string[] = [];
+      for (let dc = 0; dc < line.length; dc++) {
+        const j = c0 + dc;
+        if (j >= result.columns.length) break;
+        if (pkColumns.includes(result.columns[j])) continue;
+        sets.push(`${quote(result.columns[j])} = ${sqlValue(line[dc])}`);
+      }
+      if (sets.length === 0) return;
+      const sql = `UPDATE ${quote(String(props.database))}.${quote(String(props.tableName))} SET ${sets.join(", ")} WHERE ${whereForRow(row)}`;
+      try {
+        await invoke("execute", { id: props.connId, sql });
+        useStore.setState({ statusMessage: "1 baris di-update dari paste" });
+        if (props.onRefresh) props.onRefresh();
+      } catch (err: any) { alert(`Paste gagal: ${err}`); }
+    } else {
+      // tak ada target: tambah baris baru mulai kolom 0
+      setPending((pv) => [
+        ...pv,
+        ...matrix.map((line) => result.columns.map((_, j) => ({ set: line[j] !== undefined, value: line[j] ?? null }))),
+      ]);
+      useStore.setState({ statusMessage: `${matrix.length} baris baru ditambahkan` });
+    }
+  };
+
+  const addPending = () => {
+    if (!result) return;
+    setPending((pv) => {
+      setActivePending({ row: pv.length, col: 0 });
+      return [...pv, result.columns.map(() => ({ set: false, value: null }))];
+    });
+  };
+
+  const unsetText = (j: number) => {
+    if (!result) return "";
+    const col = result.columns[j];
+    const m = tableSchema?.columns.find((x) => x.name === col);
+    if (m?.default != null) return String(m.default);
+    if (m && m.nullable) return "NULL";
+    if (pkColumns.includes(col)) return "(auto)";
+    return "(default)";
+  };
+
+  const savePending = async () => {
+    if (!result || pending.length === 0) return;
+    const requiredCols = result.columns.filter((c) => {
+      const m = tableSchema?.columns.find((x) => x.name === c);
+      const isPk = pkColumns.includes(c);
+      return m ? !m.nullable && !isPk && m.default == null : false;
+    });
+    for (let pi = 0; pi < pending.length; pi++) {
+      for (const rc of requiredCols) {
+        const j = result.columns.indexOf(rc);
+        const cell = pending[pi][j];
+        if (!cell.set || cell.value === null || cell.value === "") {
+          alert(`Baris baru #${pi + 1}: kolom "${rc}" wajib diisi.`);
+          return;
+        }
+      }
+    }
+    let ins = 0;
+    for (const prow of pending) {
+      const cols: string[] = [];
+      const vals: string[] = [];
+      prow.forEach((cell, j) => {
+        if (!cell.set) return; // belum diisi -> DB pakai default / auto-increment / NULL
+        cols.push(quote(result.columns[j]));
+        vals.push(cell.value === null ? "NULL" : sqlValue(cell.value));
+      });
+      const colSql = cols.length ? `(${cols.join(", ")})` : "()";
+      const valSql = cols.length ? `(${vals.join(", ")})` : "()";
+      const sql = `INSERT INTO ${quote(String(props.database))}.${quote(String(props.tableName))} ${colSql} VALUES ${valSql}`;
+      try { await invoke("execute", { id: props.connId, sql }); ins++; }
+      catch (e: any) { alert(`Simpan baris baru gagal: ${e}`); break; }
+    }
+    useStore.setState({ statusMessage: `${ins} baris baru disimpan` });
+    setPending([]);
+    setActivePending(null);
+    if (props.onRefresh) props.onRefresh();
+  };
+
+  const goLast = async () => {
+    if (!props.connId || !props.database || !props.tableName) return;
+    try {
+      const r = await invoke<QueryResult>("execute", {
+        id: props.connId,
+        sql: `SELECT COUNT(*) FROM ${quote(String(props.database))}.${quote(String(props.tableName))}`,
+      });
+      const total2 = Number(r.rows?.[0]?.[0] ?? 0);
+      const limit = props.limit ?? 1000;
+      const last = Math.max(0, Math.floor((Math.max(1, total2) - 1) / limit) * limit);
+      props.onOffsetChange?.(last);
+    } catch (e: any) { alert(`Gagal ke halaman akhir: ${e}`); }
+  };
+
+  const onGridKeyDown = (e: any) => {
+    if (edit || !cellSel || !result) return;
+    const maxR = viewRows.length - 1;
+    const maxC = result.columns.length - 1;
+    let r2 = cellSel.r2;
+    let c2 = cellSel.c2;
+    let horizontal = false;
+    if (e.key === "ArrowDown") {
+      if (r2 >= maxR) {
+        if (editable) {
+          addPending();
+          setCellSel(null);
+          requestAnimationFrame(() => {
+            const el = gridRef.current;
+            if (el) el.scrollTop = el.scrollHeight;
+          });
+        }
+        e.preventDefault();
+        return;
+      }
+      r2 = Math.min(maxR, r2 + 1);
+    } else if (e.key === "ArrowUp") r2 = Math.max(0, r2 - 1);
+    else if (e.key === "ArrowLeft") { c2 = Math.max(0, c2 - 1); horizontal = true; }
+    else if (e.key === "ArrowRight") { c2 = Math.min(maxC, c2 + 1); horizontal = true; }
+    else if (e.key === "Enter") {
+      if (editable) {
+        const v = viewRows[cellSel.r2]?.[cellSel.c2];
+        setEdit({ rowIdx: cellSel.r2, colIdx: cellSel.c2, value: v == null ? "" : String(v), isNull: v == null });
+      }
+      e.preventDefault();
+      return;
+    } else return;
+    e.preventDefault();
+    if (e.shiftKey) setCellSel({ ...cellSel, r2, c2 });
+    else setCellSel({ r1: r2, c1: c2, r2, c2 });
+    const el = gridRef.current;
+    if (el && !horizontal) {
+      const y = r2 * ROW_H;
+      if (y < el.scrollTop) el.scrollTop = y;
+      else if (y > el.scrollTop + el.clientHeight - ROW_H * 2) el.scrollTop = y - el.clientHeight + ROW_H * 2;
+    }
+    if (horizontal) {
+      requestAnimationFrame(() => {
+        const cell = gridRef.current?.querySelector(`td[data-r="${r2}"][data-c="${c2}"]`) as HTMLElement | null;
+        cell?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      });
+    }
+  };
+
   const cycleSort = (col: string) => {
     setSort((s) =>
       !s || s.col !== col ? { col, dir: "asc" } : s.dir === "asc" ? { col, dir: "desc" } : null
@@ -372,7 +610,13 @@ export default function DataGrid(props: Props) {
       <div className="grid-toolbar">
         {editable && (
           <>
-            <button onClick={insertRow}>+ Row</button>
+            <button onClick={addPending} title="Tambah baris baru (temp)">➕ Row</button>
+            <button onClick={openInsert} title="Form insert satu baris">Form…</button>
+            {pending.length > 0 && (
+              <button className="primary" title="Simpan semua baris baru" onClick={savePending}>
+                💾 Simpan baris baru ({pending.length})
+              </button>
+            )}
             {selected.size > 0 && (
               <button
                 className="danger-text"
@@ -423,6 +667,7 @@ export default function DataGrid(props: Props) {
         <button onClick={() => { setCopyModalMode("export"); setCopyModal(true); }}>Export…</button>
         {props.paging && (
           <span className="paging">
+            <button disabled={(props.offset ?? 0) === 0} onClick={() => props.onOffsetChange?.(0)} title="Halaman pertama">« First</button>
             <button
               disabled={(props.offset ?? 0) === 0}
               onClick={() => props.onOffsetChange?.(Math.max(0, (props.offset ?? 0) - (props.limit ?? 200)))}
@@ -438,12 +683,18 @@ export default function DataGrid(props: Props) {
             >
               Next ›
             </button>
+            <button disabled={result.rows.length < (props.limit ?? 200) || props.showAll} onClick={goLast} title="Halaman terakhir">Last »</button>
           </span>
         )}
       </div>
       <div
         className="grid-scroll"
         ref={gridRef}
+        tabIndex={0}
+        onCopy={handleGridCopy}
+        onPaste={handleGridPaste}
+        onKeyDown={onGridKeyDown}
+        onMouseUp={() => { draggingRef.current = false; }}
         onScroll={(e) => setScrollTop((e.target as HTMLDivElement).scrollTop)}
       >
         <table>
@@ -521,7 +772,19 @@ export default function DataGrid(props: Props) {
                   return (
                     <td
                       key={j}
-                      className={v === null ? "null" : ""}
+                      data-r={i}
+                      data-c={j}
+                      className={(v === null ? "null " : "") + (inSel(i, j) ? "cell-sel" : "")}
+                      onMouseDown={(e) => {
+                        if (edit) return;
+                        gridRef.current?.focus();
+                        setActivePending(null);
+                        if (e.shiftKey && cellSel) setCellSel({ ...cellSel, r2: i, c2: j });
+                        else { setCellSel({ r1: i, c1: j, r2: i, c2: j }); draggingRef.current = true; }
+                      }}
+                      onMouseEnter={() => {
+                        if (draggingRef.current) setCellSel((cs) => (cs ? { ...cs, r2: i, c2: j } : cs));
+                      }}
                       onDoubleClick={() => {
                         if (!editable) return;
                         setEdit({
@@ -574,6 +837,47 @@ export default function DataGrid(props: Props) {
             {filters.length > 0 && total === 0 && (
               <tr><td colSpan={result.columns.length + 2} className="muted">Tidak ada baris yang cocok dengan filter.</td></tr>
             )}
+            {editable && pending.map((prow, pi) => (
+              <tr key={"pending-" + pi} className="pending-row">
+                <td className="check-col">🆕</td>
+                <td className="rownum-col">
+                  <button className="row-del" title="Buang baris baru" onClick={() => setPending(pending.filter((_, x) => x !== pi))}>✕</button>
+                </td>
+                {prow.map((cell, j) => {
+                  const isEditing = pendingEdit?.row === pi && pendingEdit?.col === j;
+                  const isActive = activePending?.row === pi && activePending?.col === j;
+                  return (
+                    <td
+                      key={j}
+                      className={(isActive ? "cell-sel " : "") + (cell.set ? "" : "pending-unset")}
+                      onMouseDown={() => { setActivePending({ row: pi, col: j }); setCellSel(null); }}
+                      onDoubleClick={() => setPendingEdit({ row: pi, col: j })}
+                    >
+                      {isEditing ? (
+                        <input
+                          autoFocus
+                          className="pending-input"
+                          defaultValue={cell.set && cell.value !== null ? cell.value : ""}
+                          onBlur={(e) => {
+                            const val = e.target.value;
+                            setPending(pending.map((r, x) => (x === pi ? r.map((c, y) => (y === j ? { set: true, value: val } : c)) : r)));
+                            setPendingEdit(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                            if (e.key === "Escape") setPendingEdit(null);
+                          }}
+                        />
+                      ) : cell.set ? (
+                        cell.value === null ? <span className="null-tag">NULL</span> : String(cell.value)
+                      ) : (
+                        <span className="muted">{unsetText(j)}</span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
@@ -668,6 +972,58 @@ export default function DataGrid(props: Props) {
             <div className="modal-actions">
               <button onClick={() => { setFilters([]); setShowFilter(false); }}>Reset</button>
               <button className="primary" onClick={() => setShowFilter(false)}>Terapkan</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* modal insert baris baru */}
+      {insertModal && result && (
+        <div className="modal-backdrop" onClick={() => setInsertModal(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>➕ Insert baris — {props.tableName}</h2>
+            <p className="hint">
+              Isi kolom yang diperlukan. Kolom yang dikosongkan (dan bukan NULL) akan memakai nilai default / auto-increment.
+            </p>
+            <div className="insert-fields">
+              {result.columns.map((c) => {
+                const meta = tableSchema?.columns.find((x) => x.name === c);
+                const isPk = pkColumns.includes(c);
+                const required = meta ? !meta.nullable && !isPk : false;
+                const fld = insertModal[c];
+                return (
+                  <div key={c} className="row nowrap insert-row">
+                    <label className="insert-label" title={meta?.data_type}>
+                      {c}
+                      {required ? <span className="req"> *</span> : null}
+                      <span className="muted"> {meta?.data_type ?? ""}{isPk ? " · PK" : ""}</span>
+                    </label>
+                    <input
+                      className="grow"
+                      value={fld.isNull ? "" : fld.value}
+                      disabled={fld.isNull}
+                      placeholder={isPk || !required ? "(default)" : "(wajib isi)"}
+                      onChange={(e) =>
+                        setInsertModal({ ...insertModal, [c]: { value: e.target.value, isNull: false } })
+                      }
+                    />
+                    <label className="nullchk" title="Set NULL">
+                      <input
+                        type="checkbox"
+                        checked={fld.isNull}
+                        onChange={(e) =>
+                          setInsertModal({ ...insertModal, [c]: { value: "", isNull: e.target.checked } })
+                        }
+                      />
+                      NULL
+                    </label>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="modal-actions">
+              <button onClick={() => setInsertModal(null)}>Batal</button>
+              <button className="primary" onClick={submitInsert}>Insert</button>
             </div>
           </div>
         </div>
