@@ -41,6 +41,13 @@ export default function ObjectBrowser() {
   /** pencarian berlaku utk database DAN tabel (server dgn banyak database) */
   const dbMatches = (name: string) => !f || name.toLowerCase().includes(f);
 
+  /** state buka/tutup node tree (db / group / tabel) */
+  const [openState, setOpenState] = useState<Record<string, boolean>>({});
+  const isOpen = (key: string, def: boolean) =>
+    key in openState ? openState[key] : def;
+  const toggle = (key: string, def: boolean) =>
+    setOpenState((st) => ({ ...st, [key]: !(key in st ? st[key] : def) }));
+
   const runSql = async (connId: string, sql: string, refreshDb?: string) => {
     try {
       await import("@tauri-apps/api/core").then(({ invoke }) =>
@@ -331,6 +338,42 @@ export default function ObjectBrowser() {
           },
         }
       );
+    } else {
+      const typeKw =
+        objType === "views"
+          ? "VIEW"
+          : objType === "procedures"
+            ? "PROCEDURE"
+            : objType === "functions"
+              ? "FUNCTION"
+              : objType === "triggers"
+                ? "TRIGGER"
+                : "EVENT";
+      const typeLabel = typeKw.charAt(0) + typeKw.slice(1).toLowerCase();
+      items.push(
+        { separator: true, label: "" },
+        {
+          label: `Alter ${typeLabel}…`,
+          onClick: () => {
+            if (isMysql) {
+              openSqlTab(`SHOW CREATE ${typeKw} ${fq};`);
+            } else if (objType === "views") {
+              openSqlTab(`SELECT pg_get_viewdef('${db}.${table}'::regclass, true);`);
+            } else if (objType === "functions") {
+              openSqlTab(`SELECT pg_get_functiondef('${db}.${table}'::regproc);`);
+            } else {
+              openSqlTab(`-- Definisi ${typeLabel} ${table} ada di katalog pg_catalog`);
+            }
+          },
+        },
+        {
+          label: `Drop ${typeLabel}`,
+          onClick: () => {
+            if (confirm(`Hapus ${typeLabel} ${table}?`))
+              runSql(connId, `DROP ${typeKw} ${fq}`, db);
+          },
+        }
+      );
     }
 
     items.push(
@@ -454,8 +497,21 @@ export default function ObjectBrowser() {
             {c.id === activeConnId && (
               <div className="ob-children">
                 {c.databases
-                  .filter((db) => dbMatches(db))
-                  .map((db) => (
+                  .filter(
+                    (db) =>
+                      dbMatches(db) ||
+                      (db === c.activeDatabase &&
+                        !!c.objects &&
+                        GROUPS.some((g) =>
+                          c.objects![g.key].some((n) =>
+                            n.toLowerCase().includes(f)
+                          )
+                        ))
+                  )
+                  .map((db) => {
+                  const dbKey = `db:${c.id}:${db}`;
+                  const dbOpen = f ? true : isOpen(dbKey, db === c.activeDatabase);
+                  return (
                   <div key={db}>
                     <div
                       className={"ob-node db" + (db === c.activeDatabase ? " active" : "")}
@@ -467,16 +523,31 @@ export default function ObjectBrowser() {
                         setMenu({ kind: "db", connId: c.id, db });
                       }}
                     >
+                      <span
+                        className="ob-tri"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const willOpen = !dbOpen;
+                          toggle(dbKey, db === c.activeDatabase);
+                          if (willOpen && db !== c.activeDatabase)
+                            useStore.getState().selectDatabase(c.id, db);
+                        }}
+                      >
+                        {dbOpen ? "▾" : "▸"}
+                      </span>
                       ▭ {db}
                     </div>
-                    {db === c.activeDatabase && c.objects && (
+                    {dbOpen && db === c.activeDatabase && c.objects && (
                       <div className="ob-children">
                         {GROUPS.map((g) => {
                           const items = c.objects![g.key].filter(
-                            (n) => !f || n.toLowerCase().includes(f)
+                            (n) =>
+                              !f || dbMatches(db) || n.toLowerCase().includes(f)
                           );
-                          if (f && items.length === 0 && g.key !== "tables")
-                            return null;
+                          const grpKey = `grp:${c.id}:${db}:${g.key}`;
+                          const grpOpen = f ? true : isOpen(grpKey, true);
+                          const hasCols = g.key === "tables" || g.key === "views";
+                          if (f && items.length === 0) return null;
                           return (
                             <div key={g.key}>
                               <div
@@ -488,15 +559,25 @@ export default function ObjectBrowser() {
                                   setMenu({ kind: "group", connId: c.id, db, group: g.key });
                                 }}
                               >
+                                <span className="ob-tri" onClick={(e) => { e.stopPropagation(); toggle(grpKey, true); }}>
+                                  {grpOpen ? "▾" : "▸"}
+                                </span>
                                 {g.icon} {g.label} ({c.objects![g.key].length})
                               </div>
+                              {grpOpen && (
                               <div className="ob-children">
-                                {items.map((name) => (
+                                {items.map((name) => {
+                                  const tblKey = `tbl:${c.id}:${db}:${name}`;
+                                  const tblOpen = hasCols && (f ? false : isOpen(tblKey, false));
+                                  const cols = tblOpen
+                                    ? c.schema?.find((s) => s.table === name)?.columns ?? []
+                                    : [];
+                                  return (
+                                  <div key={name}>
                                   <div
-                                    key={name}
                                     className="ob-node leaf"
                                     onClick={() =>
-                                      g.key === "tables" || g.key === "views"
+                                      hasCols
                                         ? useStore.getState().selectTable(c.id, name)
                                         : undefined
                                     }
@@ -513,17 +594,44 @@ export default function ObjectBrowser() {
                                       });
                                     }}
                                   >
+                                    {hasCols ? (
+                                      <span className="ob-tri" onClick={(e) => { e.stopPropagation(); toggle(tblKey, false); }}>
+                                        {tblOpen ? "▾" : "▸"}
+                                      </span>
+                                    ) : (
+                                      <span className="ob-tri ob-tri-empty" />
+                                    )}
                                     {g.icon} {name}
                                   </div>
-                                ))}
+                                  {tblOpen && (
+                                    <div className="ob-children ob-cols">
+                                      {cols.length === 0 && (
+                                        <div className="ob-node col muted">
+                                          <span className="ob-tri ob-tri-empty" />(tak ada info kolom)
+                                        </div>
+                                      )}
+                                      {cols.map((col) => (
+                                        <div key={col.name} className="ob-node col" title={col.data_type}>
+                                          <span className="ob-tri ob-tri-empty" />
+                                          {col.key === "PRI" ? "🔑" : "•"} {col.name}{" "}
+                                          <span className="col-type">{col.data_type}</span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                  </div>
+                                  );
+                                })}
                               </div>
+                              )}
                             </div>
                           );
                         })}
                       </div>
                     )}
                   </div>
-                ))}
+                    );
+                  })}
               </div>
             )}
           </div>

@@ -4,6 +4,7 @@ use mysql_async::{Conn as MysqlRawConn, OptsBuilder, Row, SslOpts, Value};
 
 pub struct MysqlConn {
     conn: MysqlRawConn,
+    opts: mysql_async::Opts,
 }
 
 fn build_opts(p: &ConnParams) -> OptsBuilder {
@@ -53,13 +54,26 @@ fn row_to_json(row: Row) -> Vec<serde_json::Value> {
 
 impl MysqlConn {
     pub async fn connect(p: &ConnParams) -> Result<Self, String> {
-        let conn = MysqlRawConn::new(build_opts(p))
+        let opts: mysql_async::Opts = build_opts(p).into();
+        let conn = MysqlRawConn::new(opts.clone())
             .await
             .map_err(|e| format!("MySQL connect failed: {e}"))?;
-        Ok(Self { conn })
+        Ok(Self { conn, opts })
+    }
+
+    /// Pastikan koneksi hidup; bila server sudah menutup (idle / wait_timeout),
+    /// bangun ulang koneksi sekali agar query berikutnya tidak kena "broken pipe".
+    async fn ensure_alive(&mut self) -> Result<(), String> {
+        if self.conn.ping().await.is_err() {
+            self.conn = MysqlRawConn::new(self.opts.clone())
+                .await
+                .map_err(|e| format!("MySQL reconnect failed: {e}"))?;
+        }
+        Ok(())
     }
 
     pub async fn server_version(&mut self) -> Result<String, String> {
+        self.ensure_alive().await?;
         let r: Option<(String,)> = self
             .conn
             .query_first("SELECT VERSION()")
@@ -104,6 +118,7 @@ impl MysqlConn {
     }
 
     pub async fn query(&mut self, sql: &str) -> Result<QueryResult, String> {
+        self.ensure_alive().await?;
         let start = std::time::Instant::now();
         let is_select = Self::first_keyword_is_select(sql);
 
@@ -142,6 +157,7 @@ impl MysqlConn {
     }
 
     pub async fn list_databases(&mut self) -> Result<Vec<String>, String> {
+        self.ensure_alive().await?;
         let result: Vec<(String,)> = self
             .conn
             .query("SHOW DATABASES")
@@ -151,6 +167,7 @@ impl MysqlConn {
     }
 
     pub async fn list_objects(&mut self, database: &str) -> Result<DbObjects, String> {
+        self.ensure_alive().await?;
         let tables_sql = format!(
             "SELECT table_name FROM information_schema.tables \
              WHERE table_schema='{database}' AND table_type='BASE TABLE' ORDER BY table_name"
@@ -194,6 +211,7 @@ impl MysqlConn {
     }
 
     pub async fn table_schemas(&mut self, database: &str) -> Result<Vec<TableSchema>, String> {
+        self.ensure_alive().await?;
         use super::ForeignKeyInfo;
         let cols: Vec<(String, String, String, String, Option<String>, String, Option<String>)> = self
             .conn
@@ -268,6 +286,7 @@ impl MysqlConn {
     }
 
     pub async fn table_columns(&mut self, database: &str, table: &str) -> Result<Vec<ColumnInfo>, String> {
+        self.ensure_alive().await?;
         let r: Vec<(String, String, String, Option<String>, Option<String>, Option<String>)> = self
             .conn
             .query(format!(

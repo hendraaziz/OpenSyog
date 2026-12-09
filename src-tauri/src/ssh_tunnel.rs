@@ -40,7 +40,11 @@ async fn connect_ssh(params: &SshParams) -> Result<Handle<ClientHandler>, String
     // Sertakan algoritma legacy agar kompatibel dengan server SSH lama
     // (KEX SHA1, hostkey ssh-rsa, cipher CBC) — modern tetap diprioritaskan.
     let config = Arc::new(client::Config {
-        inactivity_timeout: Some(Duration::from_secs(3600)),
+        // Jangan tutup koneksi karena idle; jaga tunnel tetap hidup dengan keepalive
+        // agar buka tabel/DB setelah lama ditinggal tetap tersambung.
+        inactivity_timeout: None,
+        keepalive_interval: Some(Duration::from_secs(30)),
+        keepalive_max: 3,
         preferred: russh::Preferred {
             kex: std::borrow::Cow::from(&[
                 russh::kex::EXTENSION_SUPPORT_AS_CLIENT,
@@ -83,6 +87,8 @@ async fn connect_ssh(params: &SshParams) -> Result<Handle<ClientHandler>, String
         .await
         .map_err(|e| format!("SSH connect to {}:{} failed: {e}", params.host, params.port))?;
 
+    let using_key = params.private_key_path.is_some();
+    let pw = params.password.clone().unwrap_or_default();
     let authed = if let Some(key_path) = &params.private_key_path {
         let key = russh_keys::load_secret_key(key_path, params.password.as_deref())
             .map_err(|e| format!("load private key failed: {e}"))?;
@@ -92,13 +98,19 @@ async fn connect_ssh(params: &SshParams) -> Result<Handle<ClientHandler>, String
             .map_err(|e| format!("SSH auth error: {e}"))?
     } else {
         handle
-            .authenticate_password(&params.user, params.password.clone().unwrap_or_default())
+            .authenticate_password(&params.user, pw.clone())
             .await
             .map_err(|e| format!("SSH auth error: {e}"))?
     };
 
     if !authed {
-        return Err("SSH authentication failed (wrong user/password/key?)".into());
+        if !using_key && pw.is_empty() {
+            return Err(format!(
+                "SSH authentication failed: password SSH untuk user '{}' kosong (tidak ditemukan di keyring). Buka Edit koneksi, masukkan ulang password SSH, lalu Simpan.",
+                params.user
+            ));
+        }
+        return Err("SSH authentication failed (user/password/private key salah?)".into());
     }
     Ok(handle)
 }

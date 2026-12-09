@@ -198,7 +198,18 @@ async fn connect_saved(
     };
 
     let tunnel = if let Some(ssh) = &saved.ssh {
-        let t = ssh_tunnel::open_tunnel(ssh, &params.host, params.port).await?;
+        // Password SSH disimpan terpisah di keyring (key: conn-<id>-ssh) saat import/simpan;
+        // connections.json tidak menyimpannya, jadi ambil dari keyring bila kosong.
+        let mut ssh = ssh.clone();
+        if ssh.private_key_path.is_none()
+            && ssh.password.as_deref().unwrap_or("").is_empty()
+        {
+            ssh.password = keyring::Entry::new("OpenSyog", &format!("conn-{saved_id}-ssh"))
+                .ok()
+                .and_then(|e| e.get_password().ok())
+                .filter(|p| !p.is_empty());
+        }
+        let t = ssh_tunnel::open_tunnel(&ssh, &params.host, params.port).await?;
         params.host = "127.0.0.1".into();
         params.port = t.local_port;
         Some(t)
