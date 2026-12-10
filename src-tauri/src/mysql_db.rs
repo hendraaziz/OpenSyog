@@ -101,74 +101,43 @@ impl MysqlConn {
         Ok(r.map(|t| t.0).unwrap_or_default())
     }
 
-    /// Deteksi statement pertama (abaikan komentar -- dan /* */) apakah mengembalikan result set.
-    fn first_keyword_is_select(sql: &str) -> bool {
-        let mut rest = sql.trim_start();
-        loop {
-            if rest.starts_with("--") {
-                match rest.find('\n') {
-                    Some(i) => rest = rest[i + 1..].trim_start(),
-                    None => return false, // hanya komentar
-                }
-            } else if rest.starts_with('#') {
-                match rest.find('\n') {
-                    Some(i) => rest = rest[i + 1..].trim_start(),
-                    None => return false,
-                }
-            } else if rest.starts_with("/*") {
-                match rest.find("*/") {
-                    Some(i) => rest = rest[i + 2..].trim_start(),
-                    None => return false,
-                }
-            } else if rest.starts_with('(') {
-                // sub-select dalam kurung: SELECT ...
-                return rest[1..].trim_start().to_uppercase().starts_with("SELECT");
-            } else {
-                break;
-            }
-        }
-        let kw = rest
-            .split(|c: char| c.is_whitespace() || c == '(')
-            .next()
-            .unwrap_or("");
-        ["SELECT", "SHOW", "DESC", "DESCRIBE", "WITH", "EXPLAIN", "VALUES", "TABLE"]
-            .iter()
-            .any(|k| kw.eq_ignore_ascii_case(k))
-    }
-
     pub async fn query(&mut self, sql: &str) -> Result<QueryResult, String> {
         self.ensure_alive().await?;
         let start = std::time::Instant::now();
-        let is_select = Self::first_keyword_is_select(sql);
 
+        // Jalankan lewat query_iter untuk SEMUA statement, lalu tentukan apakah
+        // statement mengembalikan result-set dari ADA/TIDAKNYA kolom (bukan tebak
+        // kata kunci). Dengan ini CALL (stored procedure), SELECT dari view, SHOW,
+        // EXPLAIN, dll. menampilkan tabel dengan benar.
+        let mut qr = self
+            .conn
+            .query_iter(sql)
+            .await
+            .map_err(|e| format!("SQL error: {e}"))?;
+
+        let columns: Vec<String> = qr
+            .columns()
+            .map(|cols| cols.iter().map(|c| c.name_str().to_string()).collect())
+            .unwrap_or_default();
+        let is_select = !columns.is_empty();
+
+        let mut rows = Vec::new();
         if is_select {
-            let mut result = self
-                .conn
-                .query_iter(sql)
-                .await
-                .map_err(|e| format!("SQL error: {e}"))?;
-            let columns: Vec<String> = result
-                .columns()
-                .map(|cols| cols.iter().map(|c| c.name_str().to_string()).collect())
-                .unwrap_or_default();
-            let mut rows = Vec::new();
-            while let Some(row) = result.next().await.map_err(|e| e.to_string())? {
+            while let Some(row) = qr.next().await.map_err(|e| e.to_string())? {
                 rows.push(row_to_json(row));
             }
-            Ok(rows_to_result(
-                columns,
-                rows,
-                start.elapsed().as_millis() as u64,
-            ))
+        }
+        let affected = qr.affected_rows();
+        // Habiskan sisa result-set (mis. paket OK setelah CALL) agar koneksi bersih.
+        qr.drop_result().await.map_err(|e| e.to_string())?;
+
+        if is_select {
+            Ok(rows_to_result(columns, rows, start.elapsed().as_millis() as u64))
         } else {
-            self.conn
-                .query_drop(sql)
-                .await
-                .map_err(|e| format!("SQL error: {e}"))?;
             Ok(QueryResult {
                 columns: vec![],
                 rows: vec![],
-                rows_affected: self.conn.affected_rows(),
+                rows_affected: affected,
                 duration_ms: start.elapsed().as_millis() as u64,
                 is_select: false,
             })

@@ -26,6 +26,9 @@ jobs:
           # macOS Intel
           - platform: macos-latest
             args: "--target x86_64-apple-darwin"
+          # Linux x64 (AppImage + .deb + .rpm)
+          - platform: ubuntu-22.04
+            args: ""
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -47,6 +50,24 @@ jobs:
         with:
           workspaces: "./src-tauri -> target"
 
+      # Linux: dependensi sistem untuk Tauri 2 (webkit2gtk 4.1, dll.)
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev
+
       # macOS: tanpa codesign (unsigned). User perlu right-click > Open saat pertama jalankan.
       - name: Install frontend dependencies
         run: npm ci
@@ -65,6 +86,7 @@ jobs:
             - **Windows**: `*-setup.exe` (NSIS) atau `*.msi`
             - **macOS Apple Silicon (M1/M2/M3/M4)**: `*aarch64.dmg`
             - **macOS Intel**: `*x64.dmg`
+            - **Linux**: `*.AppImage` (portable), `*.deb` (Debian/Ubuntu), atau `*.rpm` (Fedora/RHEL)
 
             > macOS: aplikasi unsigned — klik kanan > Open saat pertama dijalankan.
           releaseDraft: false

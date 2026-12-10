@@ -4,8 +4,10 @@ import { EditorState, Compartment } from "@codemirror/state";
 import { sql } from "@codemirror/lang-sql";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { autocompletion } from "@codemirror/autocomplete";
+import { search, searchKeymap } from "@codemirror/search";
 import { useStore, QueryTab } from "../store";
 import { setEditorView } from "../editorBridge";
+import { statementAtCursor } from "../sqlUtil";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import TableDesigner from "./TableDesigner";
@@ -65,6 +67,7 @@ export default function SqlEditor() {
           language.of(sql()),
           theme.of([]),
           history(),
+          search({ top: true }),
           autocompletion({
             icons: false,
             override: [
@@ -152,11 +155,15 @@ export default function SqlEditor() {
           keymap.of([
             {
               key: "F9",
-              run: () => {
-                useStore.getState().runQuery(tab.id);
+              run: (view) => {
+                const sel = view.state.selection.main;
+                const doc = view.state.doc.toString();
+                const sqlToRun = sel.from !== sel.to ? doc.slice(sel.from, sel.to) : statementAtCursor(doc, sel.head);
+                useStore.getState().runQuery(tab.id, sqlToRun);
                 return true;
               },
             },
+            ...searchKeymap,
             ...defaultKeymap,
             ...historyKeymap,
           ]),
@@ -241,6 +248,7 @@ export default function SqlEditor() {
             +
           </button>
         )}
+
       </div>
       {tab?.kind ? (
         tab.kind === "schema-designer" ? (

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store";
+import { getRunSql, openSearch } from "../editorBridge";
 
 interface MenuDef {
   label: string;
@@ -74,6 +75,8 @@ export default function MenuBar() {
       items: [
         { label: "Undo (di editor)", shortcut: "Ctrl+Z", disabled: true },
         { sep: true, label: "" },
+        { label: "Find / Replace…", shortcut: "Ctrl+F", onClick: () => openSearch() },
+        { sep: true, label: "" },
         { label: "Copy as TSV (hasil)", disabled: !activeTab?.result, onClick: () => document.dispatchEvent(new CustomEvent("opensyog:copy-tsv")) },
       ],
     },
@@ -107,6 +110,14 @@ export default function MenuBar() {
           onClick: () => s.setBottomTab("table"),
         },
         {
+          label: "Copy Table / Database ke…",
+          disabled: !activeConn?.activeDatabase,
+          onClick: () => {
+            if (activeConn?.activeDatabase)
+              s.openCopyDialog(activeConn.id, activeConn.activeDatabase, s.selectedTable ?? undefined);
+          },
+        },
+        {
           label: "Truncate tabel terpilih",
           disabled: !s.tableData,
           onClick: () => {
@@ -135,7 +146,7 @@ export default function MenuBar() {
     {
       label: "Tools",
       items: [
-        { label: "Execute Query", shortcut: "F9", disabled: !canRun, onClick: () => activeTab && s.runQuery(activeTab.id) },
+        { label: "Execute Query", shortcut: "F9", disabled: !canRun, onClick: () => activeTab && s.runQuery(activeTab.id, getRunSql() ?? undefined) },
         { label: "Refresh Tree", shortcut: "F5", disabled: !activeConn, onClick: () => activeConn && s.refreshConn(activeConn.id) },
         { sep: true, label: "" },
         { label: "Export Result (CSV)", disabled: !activeTab?.result, onClick: () => document.dispatchEvent(new CustomEvent("opensyog:export-csv")) },

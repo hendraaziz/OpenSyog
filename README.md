@@ -16,7 +16,7 @@ Database client desktop lintas platform (Windows / macOS / Linux) untuk **MySQL,
 
 ### Instalasi Cepat (Tanpa Build)
 
-File installer siap pakai tersedia di folder [`releases/`](releases/) di repo ini — tinggal download sesuai OS:
+Download installer dari halaman **[GitHub Releases](../../releases/latest)** — dibangun otomatis oleh GitHub Actions untuk **semua platform** (Windows, macOS Intel & Apple Silicon, Linux) pada setiap rilis tag. Ambil file sesuai OS:
 
 | OS | File | Catatan |
 |---|---|---|
@@ -26,10 +26,10 @@ File installer siap pakai tersedia di folder [`releases/`](releases/) di repo in
 | **macOS** | `releases/OpenSyog_x.y.z_x64.dmg` | Intel |
 | **Linux** | `releases/OpenSyog_x.y.z_amd64.AppImage` / `.deb` | AppImage portable, .deb untuk Debian/Ubuntu |
 
-> **Catatan:** installer macOS/Linux dibangun di mesin masing-masing OS (lihat [Build dari Source](#build-dari-source-id)). Jika file belum tersedia di `releases/`, build sendiri dengan `npm run tauri build` — hanya butuh 5–10 menit.
+> **Catatan:** sejak v0.1.3 semua installer (Windows/macOS/Linux) dibuat otomatis oleh CI dan terpasang di halaman GitHub Releases. Folder [`releases/`](releases/) di repo hanya arsip installer lama. Anda juga bisa build sendiri kapan saja dengan `npm run tauri build` — hanya butuh 5–10 menit.
 
 **Cara install (user awam):**
-1. Download file installer dari folder `releases/` (klik file → tombol **Download**)
+1. Buka halaman **[Releases](../../releases/latest)** dan download file installer sesuai OS Anda
 2. **Windows**: double-click file `.exe` → jika muncul *"Windows protected your PC"* (SmartScreen, karena belum ada code signing), klik **More info → Run anyway** → ikuti wizard → selesai, OpenSyog muncul di Start Menu
 3. **macOS**: double-click `.dmg` → drag **OpenSyog.app** ke folder **Applications** → buka dari Launchpad. Jika muncul peringatan *"unidentified developer"*: **System Settings → Privacy & Security → Open Anyway**
 4. **Linux**: `.AppImage` — beri permission execute (`chmod +x OpenSyog_*.AppImage`) lalu double-click; `.deb` — install via `sudo dpkg -i OpenSyog_*.deb` atau double-click di file manager
@@ -44,7 +44,8 @@ File installer siap pakai tersedia di folder [`releases/`](releases/) di repo in
 - **Edit & hapus koneksi tersimpan** — password otomatis terisi kembali (prefill) saat edit
 - **Test Koneksi** — membuka SSH tunnel (bila diaktifkan) lalu connect DB; pesan sukses menampilkan status SSH & versi server
 - **Modal Connect** — saat sudah terkoneksi, tombol New Connection menampilkan daftar saved connections + opsi buat baru
-- **SSH tunnel** — password maupun private key; mendukung server SSH lama (algoritma legacy SHA1/RSA/CBC tetap didukung)
+- **SSH tunnel** — password maupun private key; mendukung server SSH lama (algoritma legacy SHA1/RSA/CBC tetap didukung); **keepalive** agar tahan idle lama
+- **Auto-reconnect** — koneksi DB yang idle/terputus (mis. *Broken pipe* / *Connection closed*) otomatis dipulihkan saat akses berikutnya, termasuk re-`USE` database aktif
 - **SSL/TLS** untuk koneksi langsung
 - **Import koneksi dari SQLyog (.sycs)** — checklist per koneksi; 
 - **Export koneksi ke .sycs** — kompatibel dua arah dengan SQLyog
@@ -52,6 +53,11 @@ File installer siap pakai tersedia di folder [`releases/`](releases/) di repo in
 #### SQL Editor
 - Multi tab query per koneksi (`+` / Ctrl+T), eksekusi **F9**
 - **Autocomplete kontekstual**: `db.` → tabel; `tabel.` / `db.tabel.` → kolom; **alias** dikenali otomatis (`FROM users u` → `u.` → kolom users)
+- **Run / Run All** — jalankan statement di posisi kursor, atau semua statement sekaligus; hasil tiap statement tampil di tab result terpisah, dengan indikator loading + waktu eksekusi di footer
+- **Find & Replace** (menu **Edit**) — cari & ganti teks di editor
+- **Rename tab** query (double-click label); konfirmasi saat menutup tab yang berisi query
+- Double-click nama **db / tabel / kolom** di sidebar → langsung tersisip ke editor
+- **Panel Messages** gaya SQLyog — ringkasan *N query dijalankan, X sukses, Y error* lengkap dengan Error Code, pesan, dan total waktu
 - Query history (200 terakhir) dengan tombol Copy
 
 #### Data Grid
@@ -59,10 +65,21 @@ File installer siap pakai tersedia di folder [`releases/`](releases/) di repo in
 - Set NULL, duplikat baris, hapus baris, bulk delete via checkbox
 - Paging + limit selector (100–5000 / Semua), deteksi primary key otomatis
 - Kolom ber-relasi (FK) ditandai 🔗 — klik untuk lihat isi tabel sumber ter-filter
+- **Form input baris baru** dengan kolom wajib terisi (menghindari error *Field doesn't have a default value*)
+- **Paste dari Excel/spreadsheet** untuk banyak baris sekaligus, dimulai dari sel aktif; navigasi antar sel dengan panah keyboard + seleksi Shift
+- Tombol **First / Last page**
 
 #### Menu Context (klik kanan)
 - **Database**: Refresh, Create Table, Drop, Copy Name, Set as Active
-- **Tabel**: Open, Structure, Create/Alter Table, Manage Relations, Rename, Duplicate, Truncate, Drop, Copy as SELECT/INSERT, **Backup/Dump SQL**, **Import CSV**
+- **Tabel**: Open, Structure, Create/Alter Table, Manage Relations, Rename, Duplicate, Truncate, Drop, Copy as SELECT/INSERT, **Backup/Dump SQL**, **Import CSV**, **Copy Table/Database ke host lain**
+- **View / Stored Procedure / Function / Trigger / Event**: Alter, Drop
+
+#### Copy Database / Tabel (antar host)
+- Salin **struktur dan/atau data** tabel ke database lain — di host/koneksi yang **sama maupun berbeda** (mirip fitur SQLyog)
+- Akses via **klik kanan** database/tabel atau menu **Table**
+- Pilih tabel (checklist), database tujuan, opsi *Structure only* dan *Drop if exists*
+- **Progress bar**: tabel ke-x dari total + jumlah baris terproses
+- Relasi foreign key **diabaikan saat copy** (`FOREIGN_KEY_CHECKS=0`) sehingga tabel ber-relasi tetap tersalin walau tabel acuan belum ada — definisi relasi tetap tersimpan di struktur tabel
 
 #### Export & Import
 - Export query/tabel ke **CSV, TSV, JSON, SQL INSERT, HTML**
@@ -139,7 +156,7 @@ A cross-platform desktop database client (Windows / macOS / Linux) for **MySQL, 
 
 ### Quick Install (No Build Required)
 
-Ready-to-use installers are available in the [`releases/`](releases/) folder in this repo — just download the one for your OS:
+Download installers from the **[GitHub Releases](../../releases/latest)** page — built automatically by GitHub Actions for **all platforms** (Windows, macOS Intel & Apple Silicon, Linux) on every tag release. Grab the file for your OS:
 
 | OS | File | Notes |
 |---|---|---|
@@ -149,10 +166,10 @@ Ready-to-use installers are available in the [`releases/`](releases/) folder in 
 | **macOS** | `releases/OpenSyog_x.y.z_x64.dmg` | Intel |
 | **Linux** | `releases/OpenSyog_x.y.z_amd64.AppImage` / `.deb` | AppImage portable, .deb for Debian/Ubuntu |
 
-> **Note:** macOS/Linux installers are built on their respective OS machines (see [Build from Source](#build-from-source-en)). If a file is not yet in `releases/`, build it yourself with `npm run tauri build` — takes only 5–10 minutes.
+> **Note:** since v0.1.3 all installers (Windows/macOS/Linux) are produced automatically by CI and attached to the GitHub Releases page. The in-repo [`releases/`](releases/) folder only holds older installers. You can also build your own anytime with `npm run tauri build` — takes only 5–10 minutes.
 
 **How to install (beginners):**
-1. Download the installer from the `releases/` folder (click the file → **Download** button)
+1. Open the **[Releases](../../releases/latest)** page and download the installer for your OS
 2. **Windows**: double-click the `.exe` → if *"Windows protected your PC"* appears (SmartScreen, no code signing yet), click **More info → Run anyway** → follow the wizard → done, OpenSyog appears in the Start Menu
 3. **macOS**: double-click `.dmg` → drag **OpenSyog.app** into **Applications** → open from Launchpad. If an *"unidentified developer"* warning appears: **System Settings → Privacy & Security → Open Anyway**
 4. **Linux**: `.AppImage` — make it executable (`chmod +x OpenSyog_*.AppImage`) then double-click; `.deb` — install via `sudo dpkg -i OpenSyog_*.deb` or double-click in your file manager
@@ -167,7 +184,8 @@ Ready-to-use installers are available in the [`releases/`](releases/) folder in 
 - **Edit & delete saved connections** — passwords are automatically prefilled when editing
 - **Test Connection** — opens the SSH tunnel (when enabled) then connects to the DB; success message shows SSH status & server version
 - **Connect modal** — when already connected, the New Connection button shows the saved connections list plus a create-new option
-- **SSH tunnel** — password or private key; supports legacy SSH servers (SHA1/RSA/CBC algorithms)
+- **SSH tunnel** — password or private key; supports legacy SSH servers (SHA1/RSA/CBC algorithms); **keepalive** to survive long idle periods
+- **Auto-reconnect** — idle/dropped DB connections (e.g. *Broken pipe* / *Connection closed*) are automatically restored on next access, including re-`USE` of the active database
 - **SSL/TLS** for direct connections
 - **Import connections from SQLyog (.sycs)** — per-connection checklist;
 - **Export connections to .sycs** — two-way compatible with SQLyog
@@ -175,6 +193,11 @@ Ready-to-use installers are available in the [`releases/`](releases/) folder in 
 #### SQL Editor
 - Multi query tabs per connection (`+` / Ctrl+T), execute with **F9**
 - **Contextual autocomplete**: `db.` → tables; `table.` / `db.table.` → columns; **aliases** recognized automatically (`FROM users u` → `u.` → users columns)
+- **Run / Run All** — execute the statement at the cursor, or all statements at once; each statement's result appears in a separate result tab, with a loading indicator + execution time in the footer
+- **Find & Replace** (**Edit** menu) — find & replace text in the editor
+- **Rename tab** (double-click the label); confirmation when closing a tab containing a query
+- Double-click a **db / table / column** name in the sidebar → inserted straight into the editor
+- **Messages panel** SQLyog-style — summary *N queries executed, X success, Y errors* with Error Code, message, and total time
 - Query history (last 200) with Copy button
 
 #### Data Grid
@@ -182,10 +205,21 @@ Ready-to-use installers are available in the [`releases/`](releases/) folder in 
 - Set NULL, duplicate row, delete row, bulk delete via checkboxes
 - Paging + limit selector (100–5000 / All), automatic primary key detection
 - Foreign key columns marked with 🔗 — click to view the filtered source table
+- **New-row input form** with required columns (avoids the *Field doesn't have a default value* error)
+- **Paste from Excel/spreadsheet** for many rows at once, starting at the active cell; cell navigation with arrow keys + Shift selection
+- **First / Last page** buttons
 
 #### Context Menus (right-click)
 - **Database**: Refresh, Create Table, Drop, Copy Name, Set as Active
-- **Table**: Open, Structure, Create/Alter Table, Manage Relations, Rename, Duplicate, Truncate, Drop, Copy as SELECT/INSERT, **Backup/Dump SQL**, **Import CSV**
+- **Table**: Open, Structure, Create/Alter Table, Manage Relations, Rename, Duplicate, Truncate, Drop, Copy as SELECT/INSERT, **Backup/Dump SQL**, **Import CSV**, **Copy Table/Database to another host**
+- **View / Stored Procedure / Function / Trigger / Event**: Alter, Drop
+
+#### Copy Database / Table (across hosts)
+- Copy **structure and/or data** of tables to another database — on the **same or a different** host/connection (like SQLyog)
+- Access via **right-click** on a database/table or the **Table** menu
+- Pick tables (checklist), target database, *Structure only* and *Drop if exists* options
+- **Progress bar**: table x of total + number of rows processed
+- Foreign keys are **ignored during copy** (`FOREIGN_KEY_CHECKS=0`) so related tables copy even when the referenced table isn't present yet — the relation definition is still kept in the table structure
 
 #### Export & Import
 - Export query/table results to **CSV, TSV, JSON, SQL INSERT, HTML**

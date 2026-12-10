@@ -479,6 +479,99 @@ fn sycs_export(ids: Vec<String>, path: String) -> Result<usize, String> {
     Ok(conns.len())
 }
 
+// ===================== copy tables antar database/host =====================
+
+#[tauri::command]
+async fn copy_tables(
+    app: tauri::AppHandle,
+    source_id: String,
+    source_db: String,
+    tables: Vec<String>,
+    target_id: String,
+    target_db: String,
+    structure_only: bool,
+    drop_if_exists: bool,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    use tauri::Emitter;
+    let total = tables.len();
+    let emit = |phase: &str, idx: usize, table: &str, rows: u64| {
+        let _ = app.emit(
+            "copy-progress",
+            serde_json::json!({ "phase": phase, "index": idx, "total": total, "table": table, "rows": rows }),
+        );
+    };
+    let mut total_rows: u64 = 0;
+    let mut done = 0usize;
+    let mut err: Option<String> = None;
+    if source_id == target_id {
+        let conn = get_conn(&source_id, &state).await?;
+        let mut live = conn.lock().await;
+        // matikan FK check: tabel ber-relasi tetap dibuat walau tabel acuan belum ada
+        let _ = live.conn.query("SET FOREIGN_KEY_CHECKS=0").await;
+        for (i, t) in tables.iter().enumerate() {
+            emit("start", i + 1, t, 0);
+            match transfer::copy_one_same(&mut live.conn, &source_db, &target_db, t, structure_only, drop_if_exists).await {
+                Ok(n) => {
+                    total_rows += n;
+                    done += 1;
+                    emit("done", i + 1, t, n);
+                }
+                Err(e) => {
+                    err = Some(format!("Tabel {t}: {e}"));
+                    break;
+                }
+            }
+        }
+        let _ = live.conn.query("SET FOREIGN_KEY_CHECKS=1").await;
+    } else {
+        let src = get_conn(&source_id, &state).await?;
+        let tgt = get_conn(&target_id, &state).await?;
+        {
+            let mut d = tgt.lock().await;
+            let _ = d.conn.query("SET FOREIGN_KEY_CHECKS=0").await;
+        }
+        for (i, t) in tables.iter().enumerate() {
+            emit("start", i + 1, t, 0);
+            let read = {
+                let mut s = src.lock().await;
+                transfer::read_table_for_copy(&mut s.conn, &source_db, t, structure_only).await
+            };
+            let (ddl, data) = match read {
+                Ok(v) => v,
+                Err(e) => {
+                    err = Some(format!("Baca {t}: {e}"));
+                    break;
+                }
+            };
+            let write = {
+                let mut d = tgt.lock().await;
+                let on_rows = |rows: u64| emit("data", i + 1, t, rows);
+                transfer::write_table_for_copy(&mut d.conn, &target_db, t, &ddl, data, drop_if_exists, &on_rows).await
+            };
+            match write {
+                Ok(n) => {
+                    total_rows += n;
+                    done += 1;
+                    emit("done", i + 1, t, n);
+                }
+                Err(e) => {
+                    err = Some(format!("Tulis {t}: {e}"));
+                    break;
+                }
+            }
+        }
+        {
+            let mut d = tgt.lock().await;
+            let _ = d.conn.query("SET FOREIGN_KEY_CHECKS=1").await;
+        }
+    }
+    if let Some(e) = err {
+        return Err(e);
+    }
+    Ok(format!("{done} tabel disalin ke {target_db} ({total_rows} baris)"))
+}
+
 // ===================== dump / import =====================
 
 #[tauri::command]
@@ -570,6 +663,7 @@ pub fn run() {
             sycs_parse,
             sycs_import,
             sycs_export,
+            copy_tables,
             dump_table,
             import_csv,
             log_error,

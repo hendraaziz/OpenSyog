@@ -213,6 +213,10 @@ export default function ObjectBrowser() {
         },
       },
       {
+        label: "Copy Database ke…",
+        onClick: () => useStore.getState().openCopyDialog(connId, db),
+      },
+      {
         label: "Alter Database…",
         disabled: true,
       },
@@ -263,6 +267,10 @@ export default function ObjectBrowser() {
             useStore.getState().selectTable(connId, table)
           );
         },
+      },
+      {
+        label: "Copy Table ke…",
+        onClick: () => useStore.getState().openCopyDialog(connId, db, table),
       },
       {
         label: "View Structure (DESC)",

@@ -1,3 +1,4 @@
+import { splitStatements } from "./sqlUtil";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -70,6 +71,9 @@ export interface QueryTab {
   title: string;
   text: string;
   result: QueryResult | null;
+  results?: QueryResult[];
+  activeResult?: number;
+  running?: boolean;
   /** nama koneksi (sesi tersimpan) — dipakai pairing ulang saat reconnect */
   connName?: string | null;
   /** "designer" = tab Manage Table / Schema Designer (tidak disimpan ke sesi) */
@@ -147,7 +151,7 @@ export interface TableDataView {
 export interface ConnUi {
   activeTabId: string | null;
   tableData: TableDataView | null;
-  bottomTab: "query" | "table" | "history" | "info";
+  bottomTab: "query" | "table" | "history" | "info" | "messages";
   selectedTable: string | null;
 }
 
@@ -169,7 +173,7 @@ interface Store {
   statusMessage: string;
   queryError: string | null;
   tableData: TableDataView | null;
-  bottomTab: "query" | "table" | "history" | "info";
+  bottomTab: "query" | "table" | "history" | "info" | "messages";
   history: string[];
   /** state UI per-koneksi (di-restore saat berpindah koneksi aktif) */
   connUi: Record<string, ConnUi>;
@@ -191,7 +195,7 @@ interface Store {
   setTableOffset: (offset: number) => Promise<void>;
   setTableLimit: (limit: number) => Promise<void>;
   clearTableData: () => void;
-  setBottomTab: (t: "query" | "table" | "history" | "info") => void;
+  setBottomTab: (t: "query" | "table" | "history" | "info" | "messages") => void;
   setStatus: (msg: string) => void;
 
   newQueryTab: (connId: string) => void;
@@ -200,7 +204,9 @@ interface Store {
   setActiveQueryTab: (tabId: string) => void;
   renameQueryTab: (tabId: string, title: string) => void;
   setQueryText: (tabId: string, text: string) => void;
-  runQuery: (tabId: string) => Promise<void>;
+  runQuery: (tabId: string, sqlOverride?: string) => Promise<void>;
+  runAllQueries: (tabId: string) => Promise<void>;
+  setActiveResult: (tabId: string, idx: number) => void;
   saveConn: (conn: SavedConnection, password?: string) => Promise<void>;
   deleteSaved: (id: string) => Promise<void>;
   setAppError: (msg: string | null) => void;
@@ -208,6 +214,11 @@ interface Store {
   logError: (context: string, err: unknown) => void;
   clearErrorLog: () => void;
   promptState: { title: string; value: string } | null;
+  queryMsg: string | null;
+  copyDialog: { connId: string; db: string; preTable?: string } | null;
+  openCopyDialog: (connId: string, db: string, preTable?: string) => Promise<void>;
+  closeCopyDialog: () => void;
+  copyTables: (a: { sourceId: string; sourceDb: string; tables: string[]; targetId: string; targetDb: string; structureOnly: boolean; dropIfExists: boolean }) => Promise<string>;
   askInput: (title: string, def?: string) => Promise<string | null>;
   setPromptValue: (v: string) => void;
   promptSubmit: () => void;
@@ -237,6 +248,25 @@ function pushErrorLog(context: string, err: unknown) {
   }));
 }
 
+function fmtQueryLine(q: string): string {
+  const t = q.trim().replace(/\s+/g, " ");
+  return t.length > 300 ? t.slice(0, 300) + "..." : t;
+}
+function parseErr(errStr: string): { code: string | null; msg: string } {
+  const s = errStr.replace(/^SQL error:\s*/, "").trim();
+  const m = s.match(/\((\d+)\):\s*([\s\S]*)$/);
+  if (m) return { code: m[1], msg: m[2].replace(/[`']\s*$/, "").trim() };
+  return { code: null, msg: s };
+}
+function blockOk(q: string, r: QueryResult, ms: number): string {
+  const info = r.is_select ? `${r.rows.length} row(s) returned` : `${r.rows_affected} row(s) affected`;
+  return `Query: ${fmtQueryLine(q)}\n\n${info}\n\nTotal Time : ${(ms / 1000).toFixed(3)} sec`;
+}
+function blockErr(q: string, errStr: string, ms: number): string {
+  const { code, msg } = parseErr(errStr);
+  return `Query: ${fmtQueryLine(q)}\n\n${code ? `Error Code: ${code}\n` : ""}${msg}\n\nTotal Time : ${(ms / 1000).toFixed(3)} sec`;
+}
+
 export const useStore = create<Store>((set, get) => ({
   connections: [],
   activeConnId: null,
@@ -254,6 +284,8 @@ export const useStore = create<Store>((set, get) => ({
   appError: null,
   errorLog: [],
   promptState: null,
+  queryMsg: null,
+  copyDialog: null,
 
   loadSaved: async () => {
     try {
@@ -606,41 +638,124 @@ export const useStore = create<Store>((set, get) => ({
       queryTabs: s.queryTabs.map((t) => (t.id === tabId ? { ...t, title } : t)),
     })),
 
-  runQuery: async (tabId) => {
+  runQuery: async (tabId, sqlOverride) => {
     const tab = get().queryTabs.find((t) => t.id === tabId);
-    if (!tab || !tab.text.trim()) return;
+    if (!tab) return;
+    const raw = (sqlOverride ?? tab.text).trim();
+    if (!raw) return;
+    const sql = raw.replace(/;+\s*$/, "");
+    const t0 = Date.now();
+    const conn0 = get().connections.find((c) => c.id === tab.connId);
+    set((s) => ({
+      queryTabs: s.queryTabs.map((t) => (t.id === tabId ? { ...t, running: true } : t)),
+      statusMessage: "⏳ Menjalankan query…",
+      bottomTab: "query",
+      queryError: null,
+    }));
     try {
-      // buang trailing semicolon/spasi (driver single-statement)
-      const sql = tab.text.trim().replace(/;+\s*$/, "");
+      // pastikan konteks database = database aktif (hindari nyasar ke information_schema)
+      if (conn0?.activeDatabase) {
+        try { await invoke("use_database", { id: tab.connId, database: conn0.activeDatabase }); } catch { /* best-effort */ }
+      }
       const result = await invoke<QueryResult>("execute", { id: tab.connId, sql });
+      const ms = Date.now() - t0;
       set((s) => ({
-        queryTabs: s.queryTabs.map((t) => (t.id === tabId ? { ...t, result } : t)),
+        queryTabs: s.queryTabs.map((t) =>
+          t.id === tabId ? { ...t, result, results: [result], activeResult: 0, running: false } : t
+        ),
         statusMessage: result.is_select
           ? `${result.rows.length} baris • ${result.duration_ms} ms`
           : `${result.rows_affected} baris terpengaruh • ${result.duration_ms} ms`,
-        history: [tab.text.trim(), ...s.history.filter((h) => h !== tab.text.trim())].slice(0, 200),
-        // pastikan hasil query langsung terlihat
+        history: [sql, ...s.history.filter((h) => h !== sql)].slice(0, 200),
+        queryMsg: `1 queries executed, 1 success, 0 errors, 0 warnings\n\n` + blockOk(sql, result, ms),
         bottomTab: "query",
         queryError: null,
       }));
     } catch (e: any) {
-      // tampilkan error sebagai pseudo-result agar terlihat di panel Result
-      const errResult: QueryResult = {
-        columns: [],
-        rows: [],
-        rows_affected: 0,
-        duration_ms: 0,
-        is_select: false,
-      };
+      const ms = Date.now() - t0;
+      const errResult: QueryResult = { columns: [], rows: [], rows_affected: 0, duration_ms: 0, is_select: false };
       set((s) => ({
-        queryTabs: s.queryTabs.map((t) => (t.id === tabId ? { ...t, result: errResult } : t)),
+        queryTabs: s.queryTabs.map((t) =>
+          t.id === tabId ? { ...t, result: errResult, results: [errResult], activeResult: 0, running: false } : t
+        ),
         statusMessage: `ERROR: ${e}`,
         queryError: String(e),
-        bottomTab: "query",
+        queryMsg: `1 queries executed, 0 success, 1 errors, 0 warnings\n\n` + blockErr(sql, String(e), ms),
+        bottomTab: "messages",
       }));
-      pushErrorLog(`runQuery [${tab.text.trim().slice(0, 120)}]`, e);
+      writeBackendLog(`[${new Date().toISOString()}] runQuery [${sql.slice(0, 120)}]: ${e}`);
     }
   },
+
+  runAllQueries: async (tabId) => {
+    const tab = get().queryTabs.find((t) => t.id === tabId);
+    if (!tab || !tab.text.trim()) return;
+    const stmts = splitStatements(tab.text).map((x) => x.text.trim()).filter(Boolean);
+    if (stmts.length === 0) return;
+    if (stmts.length === 1) return get().runQuery(tabId, stmts[0]);
+    set((s) => ({
+      queryTabs: s.queryTabs.map((t) => (t.id === tabId ? { ...t, running: true } : t)),
+      statusMessage: `⏳ Menjalankan ${stmts.length} query…`,
+      bottomTab: "query",
+    }));
+    const results: QueryResult[] = [];
+    const blocks: string[] = [];
+    let ok = 0, err = 0;
+    const t0 = Date.now();
+    for (const st of stmts) {
+      const s0 = Date.now();
+      try {
+        const r = await invoke<QueryResult>("execute", { id: tab.connId, sql: st.replace(/;+\s*$/, "") });
+        results.push(r);
+        blocks.push(blockOk(st, r, Date.now() - s0));
+        ok++;
+      } catch (e: any) {
+        results.push({ columns: ["error"], rows: [[String(e)]], rows_affected: 0, duration_ms: 0, is_select: true });
+        blocks.push(blockErr(st, String(e), Date.now() - s0));
+        err++;
+        writeBackendLog(`[${new Date().toISOString()}] runAll [${st.slice(0, 120)}]: ${e}`);
+      }
+    }
+    const totalS = ((Date.now() - t0) / 1000).toFixed(3);
+    set((s) => ({
+      queryTabs: s.queryTabs.map((t) =>
+        t.id === tabId ? { ...t, results, activeResult: 0, result: results[0], running: false } : t
+      ),
+      statusMessage: err > 0
+        ? `${stmts.length} query • ${ok} ok, ${err} error • exec ${totalS} s`
+        : `${results.length} query dijalankan • exec ${totalS} s`,
+      history: [tab.text.trim(), ...s.history.filter((h) => h !== tab.text.trim())].slice(0, 200),
+      queryMsg: `${stmts.length} queries executed, ${ok} success, ${err} errors, 0 warnings\n\n` + blocks.join("\n\n---\n\n"),
+      bottomTab: err > 0 ? "messages" : "query",
+      queryError: err > 0 ? `${err} error(s)` : null,
+    }));
+  },
+
+  setActiveResult: (tabId, idx) =>
+    set((s) => ({
+      queryTabs: s.queryTabs.map((t) =>
+        t.id === tabId ? { ...t, activeResult: idx, result: t.results?.[idx] ?? t.result } : t
+      ),
+    })),
+
+  openCopyDialog: async (connId, db, preTable) => {
+    const c = get().connections.find((x) => x.id === connId);
+    if (c && c.activeDatabase !== db) {
+      await get().selectDatabase(connId, db);
+    }
+    set({ copyDialog: { connId, db, preTable } });
+  },
+  closeCopyDialog: () => set({ copyDialog: null }),
+  copyTables: async (a) =>
+    await invoke<string>("copy_tables", {
+      sourceId: a.sourceId,
+      sourceDb: a.sourceDb,
+      tables: a.tables,
+      targetId: a.targetId,
+      targetDb: a.targetDb,
+      structureOnly: a.structureOnly,
+      dropIfExists: a.dropIfExists,
+    }),
 
   saveConn: async (conn, password) => {
     try {

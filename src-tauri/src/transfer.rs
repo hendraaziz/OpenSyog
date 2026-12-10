@@ -1,4 +1,4 @@
-use super::Conn;
+use super::{Conn, QueryResult};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 
@@ -133,4 +133,109 @@ fn parse_csv_line(line: &str) -> Vec<String> {
     }
     out.push(cur.trim().to_string());
     out
+}
+
+// ===================== copy tables antar database/host =====================
+
+fn sql_value(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Null => "NULL".into(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::Bool(b) => if *b { "1" } else { "0" }.into(),
+        other => format!("'{}'", other.as_str().unwrap_or("").replace('\\', "\\\\").replace('\'', "''")),
+    }
+}
+
+fn qualify_ddl(ddl: &str, tgt_db: &str) -> String {
+    let esc = tgt_db.replace('`', "``");
+    if let Some(rest) = ddl.strip_prefix("CREATE TABLE ") {
+        format!("CREATE TABLE `{esc}`.{rest}")
+    } else {
+        ddl.to_string()
+    }
+}
+
+pub async fn copy_one_same(
+    conn: &mut Conn,
+    src_db: &str,
+    tgt_db: &str,
+    table: &str,
+    structure_only: bool,
+    drop_if_exists: bool,
+) -> Result<u64, String> {
+    let src = format!("`{}`.`{}`", src_db.replace('`', "``"), table.replace('`', "``"));
+    let tgt = format!("`{}`.`{}`", tgt_db.replace('`', "``"), table.replace('`', "``"));
+    if drop_if_exists {
+        conn.query(&format!("DROP TABLE IF EXISTS {tgt}")).await?;
+    }
+    conn.query(&format!("CREATE TABLE {tgt} LIKE {src}")).await?;
+    if structure_only {
+        return Ok(0);
+    }
+    let r = conn.query(&format!("INSERT INTO {tgt} SELECT * FROM {src}")).await?;
+    Ok(r.rows_affected)
+}
+
+pub async fn read_table_for_copy(
+    conn: &mut Conn,
+    src_db: &str,
+    table: &str,
+    structure_only: bool,
+) -> Result<(String, Option<QueryResult>), String> {
+    let fq = format!("`{}`.`{}`", src_db.replace('`', "``"), table.replace('`', "``"));
+    let r = conn.query(&format!("SHOW CREATE TABLE {fq}")).await?;
+    let ddl = r
+        .rows
+        .first()
+        .and_then(|row| row.get(1))
+        .map(|v| v.as_str().unwrap_or("").to_string())
+        .unwrap_or_default();
+    let data = if structure_only {
+        None
+    } else {
+        Some(conn.query(&format!("SELECT * FROM {fq}")).await?)
+    };
+    Ok((ddl, data))
+}
+
+pub async fn write_table_for_copy(
+    conn: &mut Conn,
+    tgt_db: &str,
+    table: &str,
+    ddl: &str,
+    data: Option<QueryResult>,
+    drop_if_exists: bool,
+    on_rows: &(dyn Fn(u64) + Send + Sync),
+) -> Result<u64, String> {
+    let tgt = format!("`{}`.`{}`", tgt_db.replace('`', "``"), table.replace('`', "``"));
+    if drop_if_exists {
+        conn.query(&format!("DROP TABLE IF EXISTS {tgt}")).await?;
+    }
+    conn.query(&qualify_ddl(ddl, tgt_db)).await?;
+    let mut n = 0u64;
+    if let Some(res) = data {
+        if res.rows.is_empty() {
+            return Ok(0);
+        }
+        let cols = res
+            .columns
+            .iter()
+            .map(|c| format!("`{}`", c.replace('`', "``")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        for chunk in res.rows.chunks(500) {
+            let values = chunk
+                .iter()
+                .map(|row| {
+                    let vals = row.iter().map(sql_value).collect::<Vec<_>>().join(", ");
+                    format!("({vals})")
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            conn.query(&format!("INSERT INTO {tgt} ({cols}) VALUES {values}")).await?;
+            n += chunk.len() as u64;
+            on_rows(n);
+        }
+    }
+    Ok(n)
 }

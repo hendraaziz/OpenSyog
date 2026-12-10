@@ -1,4 +1,6 @@
 import type { EditorView } from "@codemirror/view";
+import { statementAtCursor } from "./sqlUtil";
+import { openSearchPanel } from "@codemirror/search";
 
 let currentView: EditorView | null = null;
 
@@ -16,6 +18,24 @@ export function insertAtCursor(text: string): boolean {
     changes: { from, to, insert: text },
     selection: { anchor: from + text.length },
   });
+  v.focus();
+  return true;
+}
+
+/** SQL yang akan dijalankan: teks terseleksi, atau statement di posisi kursor. */
+export function getRunSql(): string | null {
+  const v = currentView;
+  if (!v) return null;
+  const sel = v.state.selection.main;
+  const doc = v.state.doc.toString();
+  return sel.from !== sel.to ? doc.slice(sel.from, sel.to) : statementAtCursor(doc, sel.head);
+}
+
+/** Buka panel Find/Replace CodeMirror pada editor aktif. */
+export function openSearch(): boolean {
+  const v = currentView;
+  if (!v) return false;
+  openSearchPanel(v);
   v.focus();
   return true;
 }

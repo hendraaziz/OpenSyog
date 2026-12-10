@@ -10,6 +10,7 @@ import Toolbar from "./components/Toolbar";
 import TableInfo from "./components/TableInfo";
 import UserManagement from "./components/UserManagement";
 import ConnTransfer from "./components/ConnTransfer";
+import CopyDatabase from "./components/CopyDatabase";
 
 export default function App() {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -39,7 +40,10 @@ export default function App() {
     setAppError,
     errorLog,
     promptState,
+    queryMsg,
   } = useStore();
+  const activeQTab = useStore((s) => s.queryTabs.find((t) => t.id === s.activeQueryTabId) ?? null);
+  const copyDialog = useStore((s) => s.copyDialog);
 
   useEffect(() => {
     loadSaved();
@@ -56,7 +60,11 @@ export default function App() {
     const exp = () => setTransferMode("export");
     window.addEventListener("opensyog:import-connections", imp);
     window.addEventListener("opensyog:export-connections", exp);
+    // matikan context menu bawaan webview (hindari menu "Reload" dll yang me-reset app)
+    const noCtx = (e: MouseEvent) => e.preventDefault();
+    window.addEventListener("contextmenu", noCtx);
     return () => {
+      window.removeEventListener("contextmenu", noCtx);
       window.removeEventListener("opensyog:new-connection", open);
       window.removeEventListener("opensyog:user-management", um);
       window.removeEventListener("opensyog:import-connections", imp);
@@ -206,6 +214,12 @@ export default function App() {
                 >
                   Result
                 </span>
+                <span
+                  className={"btab" + (bottomTab === "messages" ? " active" : "")}
+                  onClick={() => useStore.getState().setBottomTab("messages")}
+                >
+                  Messages
+                </span>
                 {tableData && (
                   <span
                     className={"btab" + (bottomTab === "table" ? " active" : "")}
@@ -238,7 +252,11 @@ export default function App() {
                   </span>
                 )}
               </div>
-              {bottomTab === "info" && tableData ? (
+              {bottomTab === "messages" ? (
+                <pre className="messages-panel">
+                  {activeQTab?.running ? "⏳ Menjalankan…" : (queryMsg ?? "Belum ada pesan.")}
+                </pre>
+              ) : bottomTab === "info" && tableData ? (
                 <TableInfo tableData={tableData} />
               ) : bottomTab === "history" ? (
                 <div className="history-panel">
@@ -286,7 +304,26 @@ export default function App() {
                   }
                 />
               ) : (
-                <DataGrid />
+                <div className="result-area">
+                  {activeQTab?.running && <div className="result-loading">⏳ Menjalankan query…</div>}
+                  {activeQTab?.results && activeQTab.results.length > 1 && (
+                    <div className="result-subtabs">
+                      {activeQTab.results.map((r, i) => (
+                        <span
+                          key={i}
+                          className={"rtab" + (i === (activeQTab.activeResult ?? 0) ? " active" : "")}
+                          onClick={() => useStore.getState().setActiveResult(activeQTab.id, i)}
+                        >
+                          Result {i + 1}{" "}
+                          <span className="muted">
+                            ({r.is_select ? `${r.rows.length} baris` : `${r.rows_affected} aff`})
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <DataGrid key={(activeQTab?.id ?? "") + ":" + (activeQTab?.activeResult ?? 0)} />
+                </div>
               )}
             </div>
           </div>
@@ -390,6 +427,7 @@ export default function App() {
       )}
       {userMgmt && <UserManagement onClose={() => setUserMgmt(false)} />}
       {transferMode && <ConnTransfer mode={transferMode} onClose={() => setTransferMode(null)} />}
+      {copyDialog && <CopyDatabase />}
       {promptState && (
         <div className="modal-backdrop" onClick={() => useStore.getState().promptCancel()}>
           <div className="modal prompt-modal" onClick={(e) => e.stopPropagation()}>
