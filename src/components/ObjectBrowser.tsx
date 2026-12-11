@@ -30,7 +30,7 @@ type MenuTarget =
   | null;
 
 export default function ObjectBrowser() {
-  const { connections, activeConnId, tableFilter, setTableFilter } = useStore();
+  const { connections, activeConnId, tableFilter, setTableFilter, tableData } = useStore();
   const [menu, setMenu] = useState<MenuTarget>(null);
   const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
 
@@ -588,6 +588,11 @@ export default function ObjectBrowser() {
                               <div className="ob-children">
                                 {items.map((name) => {
                                   const tblKey = `tbl:${c.id}:${db}:${name}`;
+                                  const isActiveTbl =
+                                    !!tableData &&
+                                    tableData.connId === c.id &&
+                                    tableData.database === db &&
+                                    tableData.table === name;
                                   const tblOpen = hasCols && (f ? false : isOpen(tblKey, false));
                                   const cols = tblOpen
                                     ? c.schema?.find((s) => s.table === name)?.columns ?? []
@@ -595,7 +600,7 @@ export default function ObjectBrowser() {
                                   return (
                                   <div key={name}>
                                   <div
-                                    className="ob-node leaf"
+                                    className={"ob-node leaf" + (isActiveTbl ? " active-table" : "")}
                                     onClick={() =>
                                       hasCols
                                         ? useStore.getState().selectTable(c.id, name)

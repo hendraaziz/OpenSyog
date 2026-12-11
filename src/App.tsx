@@ -322,7 +322,19 @@ export default function App() {
                       ))}
                     </div>
                   )}
-                  <DataGrid key={(activeQTab?.id ?? "") + ":" + (activeQTab?.activeResult ?? 0)} />
+                  <DataGrid
+                    key={(activeQTab?.id ?? "") + ":" + (activeQTab?.activeResult ?? 0)}
+                    onRefresh={
+                      activeQTab
+                        ? () => {
+                            const t = useStore.getState().queryTabs.find((x) => x.id === activeQTab.id);
+                            if (!t) return;
+                            if ((t.results?.length ?? 0) > 1) useStore.getState().runAllQueries(t.id);
+                            else useStore.getState().runQuery(t.id, t.lastSql);
+                          }
+                        : undefined
+                    }
+                  />
                 </div>
               )}
             </div>

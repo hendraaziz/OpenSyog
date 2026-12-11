@@ -719,3 +719,24 @@ th[title*="sort"] { cursor: pointer; }
 .copy-progress-txt { font-size: 12px; margin-bottom: 4px; }
 .copy-bar { height: 8px; background: #e2e8f3; border-radius: 4px; overflow: hidden; }
 .copy-bar-fill { height: 100%; background: var(--accent); transition: width 0.2s; }
+
+/* tombol ikon refresh data di bilah grid */
+.refresh-btn {
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 9px;
+  font-weight: 600;
+}
+.refresh-btn:hover {
+  color: var(--accent, #2563eb);
+}
+
+/* tabel yang sedang dibuka di grid — biru lembut seperti hover tapi lebih tipis */
+.ob-node.leaf.active-table {
+  background: #f1f6ff;
+  border-left: 2px solid #c7dbf7;
+  padding-left: 32px;
+}
+.ob-node.leaf.active-table:hover {
+  background: #eef4ff;
+}

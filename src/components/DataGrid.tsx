@@ -59,6 +59,7 @@ export default function DataGrid(props: Props) {
   const draggingRef = useRef(false);
   type PCell = { set: boolean; value: string | null };
   const [pending, setPending] = useState<PCell[][]>([]);
+  const [saveProg, setSaveProg] = useState<{ done: number; total: number } | null>(null);
   const [activePending, setActivePending] = useState<{ row: number; col: number } | null>(null);
   const [pendingEdit, setPendingEdit] = useState<{ row: number; col: number } | null>(null);
 
@@ -515,7 +516,11 @@ export default function DataGrid(props: Props) {
         }
       }
     }
+    const total = pending.length;
     let ins = 0;
+    let failed = false;
+    setSaveProg({ done: 0, total });
+    useStore.setState({ statusMessage: `Menyimpan baris baru… 0/${total} (0%)` });
     for (const prow of pending) {
       const cols: string[] = [];
       const vals: string[] = [];
@@ -527,13 +532,33 @@ export default function DataGrid(props: Props) {
       const colSql = cols.length ? `(${cols.join(", ")})` : "()";
       const valSql = cols.length ? `(${vals.join(", ")})` : "()";
       const sql = `INSERT INTO ${quote(String(props.database))}.${quote(String(props.tableName))} ${colSql} VALUES ${valSql}`;
-      try { await invoke("execute", { id: props.connId, sql }); ins++; }
-      catch (e: any) { alert(`Simpan baris baru gagal: ${e}`); break; }
+      try {
+        await invoke("execute", { id: props.connId, sql });
+        ins++;
+        const pct = Math.round((ins / total) * 100);
+        setSaveProg({ done: ins, total });
+        useStore.setState({ statusMessage: `Menyimpan baris baru… ${ins}/${total} (${pct}%)` });
+      } catch (e: any) {
+        failed = true;
+        alert(`Simpan baris baru gagal pada baris #${ins + 1} dari ${total}: ${e}`);
+        break;
+      }
     }
-    useStore.setState({ statusMessage: `${ins} baris baru disimpan` });
-    setPending([]);
-    setActivePending(null);
-    if (props.onRefresh) props.onRefresh();
+    setSaveProg(null);
+    useStore.setState({
+      statusMessage: failed
+        ? `${ins}/${total} baris baru tersimpan, sisa ${total - ins} dibatalkan karena error`
+        : `${ins} baris baru disimpan`,
+    });
+    if (ins > 0 && !failed) {
+      setPending([]);
+      setActivePending(null);
+    } else if (ins > 0) {
+      // sukses sebagian: sisakan baris yang belum tersimpan agar bisa diperbaiki & disimpan ulang
+      setPending((prev) => prev.slice(ins));
+      setActivePending(null);
+    }
+    if (ins > 0 && props.onRefresh) props.onRefresh();
   };
 
   const goLast = async () => {
@@ -613,8 +638,15 @@ export default function DataGrid(props: Props) {
             <button onClick={addPending} title="Tambah baris baru (temp)">➕ Row</button>
             <button onClick={openInsert} title="Form insert satu baris">Form…</button>
             {pending.length > 0 && (
-              <button className="primary" title="Simpan semua baris baru" onClick={savePending}>
-                💾 Simpan baris baru ({pending.length})
+              <button
+                className="primary"
+                title="Simpan semua baris baru"
+                onClick={savePending}
+                disabled={!!saveProg}
+              >
+                {saveProg
+                  ? `💾 Menyimpan… ${saveProg.done}/${saveProg.total} (${Math.round((saveProg.done / saveProg.total) * 100)}%)`
+                  : `💾 Simpan baris baru (${pending.length})`}
               </button>
             )}
             {selected.size > 0 && (
@@ -635,6 +667,15 @@ export default function DataGrid(props: Props) {
           </>
         )}
         <span className="spacer" />
+        {props.onRefresh && (
+          <button
+            className="refresh-btn"
+            title="Muat ulang data (refresh)"
+            onClick={() => props.onRefresh?.()}
+          >
+            ⟳
+          </button>
+        )}
         {editable && (
           <span className="limit-box">
             Limit:

@@ -74,6 +74,7 @@ export interface QueryTab {
   results?: QueryResult[];
   activeResult?: number;
   running?: boolean;
+  lastSql?: string;
   /** nama koneksi (sesi tersimpan) — dipakai pairing ulang saat reconnect */
   connName?: string | null;
   /** "designer" = tab Manage Table / Schema Designer (tidak disimpan ke sesi) */
@@ -661,7 +662,7 @@ export const useStore = create<Store>((set, get) => ({
       const ms = Date.now() - t0;
       set((s) => ({
         queryTabs: s.queryTabs.map((t) =>
-          t.id === tabId ? { ...t, result, results: [result], activeResult: 0, running: false } : t
+          t.id === tabId ? { ...t, result, results: [result], activeResult: 0, running: false, lastSql: sql } : t
         ),
         statusMessage: result.is_select
           ? `${result.rows.length} baris • ${result.duration_ms} ms`
