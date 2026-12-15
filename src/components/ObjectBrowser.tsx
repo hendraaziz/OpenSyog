@@ -511,7 +511,7 @@ export default function ObjectBrowser() {
                 setMenu({ kind: "server", connId: c.id });
               }}
             >
-              {c.dbType === "mysql" ? "🐬" : "🐘"} {c.name}
+              {c.dbType === "mysql" ? "🐬" : c.dbType === "postgres" ? "🐘" : "🪶"} {c.name}
             </div>
             {c.id === activeConnId && (
               <div className="ob-children">

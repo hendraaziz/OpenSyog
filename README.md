@@ -8,7 +8,7 @@
 
 ## Bahasa Indonesia
 
-Database client desktop lintas platform (Windows / macOS / Linux) untuk **MySQL, MariaDB, dan PostgreSQL** — dibangun dengan Tauri 2 + React + Rust. Ringan (installer < 6 MB), cepat, dan berfitur lengkap untuk administrasi database sehari-hari.
+Database client desktop lintas platform (Windows / macOS / Linux) untuk **MySQL, MariaDB, PostgreSQL, dan SQLite** — dibangun dengan Tauri 2 + React + Rust. Ringan (installer < 6 MB), cepat, dan berfitur lengkap untuk administrasi database sehari-hari.
 
 ![Stack](https://img.shields.io/badge/Tauri-2-blue) ![Rust](https://img.shields.io/badge/Rust-stable-orange) ![React](https://img.shields.io/badge/React-18-61dafb)
 
@@ -47,6 +47,7 @@ Download installer dari halaman **[GitHub Releases](../../releases/latest)** —
 - **SSH tunnel** — password maupun private key; mendukung server SSH lama (algoritma legacy SHA1/RSA/CBC tetap didukung); **keepalive** agar tahan idle lama
 - **Auto-reconnect** — koneksi DB yang idle/terputus (mis. *Broken pipe* / *Connection closed*) otomatis dipulihkan saat akses berikutnya, termasuk re-`USE` database aktif
 - **SSL/TLS** untuk koneksi langsung
+- **SQLite** — koneksi berbasis file: pilih/buat file `.db`/`.sqlite` (tanpa host/port/user/SSH)
 - **Import koneksi dari SQLyog (.sycs)** — checklist per koneksi; 
 - **Export koneksi ke .sycs** — kompatibel dua arah dengan SQLyog
 
@@ -150,7 +151,7 @@ Hasil build: `src-tauri/target/release/bundle/` (installer per platform).
 
 ## English
 
-A cross-platform desktop database client (Windows / macOS / Linux) for **MySQL, MariaDB, and PostgreSQL** — built with Tauri 2 + React + Rust. Lightweight (installer < 6 MB), fast, and full-featured for daily database administration.
+A cross-platform desktop database client (Windows / macOS / Linux) for **MySQL, MariaDB, PostgreSQL, and SQLite** — built with Tauri 2 + React + Rust. Lightweight (installer < 6 MB), fast, and full-featured for daily database administration.
 
 ---
 
@@ -187,6 +188,7 @@ Download installers from the **[GitHub Releases](../../releases/latest)** page �
 - **SSH tunnel** — password or private key; supports legacy SSH servers (SHA1/RSA/CBC algorithms); **keepalive** to survive long idle periods
 - **Auto-reconnect** — idle/dropped DB connections (e.g. *Broken pipe* / *Connection closed*) are automatically restored on next access, including re-`USE` of the active database
 - **SSL/TLS** for direct connections
+- **SQLite** — file-based connection: pick/create a `.db`/`.sqlite` file (no host/port/user/SSH)
 - **Import connections from SQLyog (.sycs)** — per-connection checklist;
 - **Export connections to .sycs** — two-way compatible with SQLyog
 

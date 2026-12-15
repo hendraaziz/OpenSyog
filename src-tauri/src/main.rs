@@ -7,6 +7,7 @@ use tokio::sync::Mutex;
 
 pub mod mysql_db;
 pub mod postgres_db;
+pub mod sqlite_db;
 pub mod saved_conns;
 pub mod ssh_tunnel;
 pub mod sycs;
@@ -18,7 +19,7 @@ use ssh_tunnel::SshTunnel;
 /// Parameter koneksi efektif untuk driver (sudah melewati SSH tunnel bila ada).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnParams {
-    pub db_type: String, // "mysql" | "postgres"
+    pub db_type: String, // "mysql" | "postgres" | "sqlite"
     pub host: String,
     pub port: u16,
     pub user: String,
@@ -34,6 +35,7 @@ pub struct ConnParams {
 pub enum Conn {
     Mysql(mysql_db::MysqlConn),
     Postgres(postgres_db::PgConn),
+    Sqlite(sqlite_db::SqliteConn),
 }
 
 impl Conn {
@@ -41,30 +43,35 @@ impl Conn {
         match self {
             Conn::Mysql(c) => c.query(sql).await,
             Conn::Postgres(c) => c.query(sql).await,
+            Conn::Sqlite(c) => c.query(sql).await,
         }
     }
     pub async fn list_databases(&mut self) -> Result<Vec<String>, String> {
         match self {
             Conn::Mysql(c) => c.list_databases().await,
             Conn::Postgres(c) => c.list_databases().await,
+            Conn::Sqlite(c) => c.list_databases().await,
         }
     }
     pub async fn list_objects(&mut self, database: &str) -> Result<DbObjects, String> {
         match self {
             Conn::Mysql(c) => c.list_objects(database).await,
             Conn::Postgres(c) => c.list_objects(database).await,
+            Conn::Sqlite(c) => c.list_objects(database).await,
         }
     }
     pub async fn table_columns(&mut self, database: &str, table: &str) -> Result<Vec<ColumnInfo>, String> {
         match self {
             Conn::Mysql(c) => c.table_columns(database, table).await,
             Conn::Postgres(c) => c.table_columns(database, table).await,
+            Conn::Sqlite(c) => c.table_columns(database, table).await,
         }
     }
     pub async fn table_schemas(&mut self, database: &str) -> Result<Vec<TableSchema>, String> {
         match self {
             Conn::Mysql(c) => c.table_schemas(database).await,
             Conn::Postgres(c) => c.table_schemas(database).await,
+            Conn::Sqlite(c) => c.table_schemas(database).await,
         }
     }
     pub async fn select_rows(
@@ -77,12 +84,14 @@ impl Conn {
         match self {
             Conn::Mysql(c) => c.select_rows(database, table, limit, offset).await,
             Conn::Postgres(c) => c.select_rows(database, table, limit, offset).await,
+            Conn::Sqlite(c) => c.select_rows(database, table, limit, offset).await,
         }
     }
     pub async fn server_version(&mut self) -> Result<String, String> {
         match self {
             Conn::Mysql(c) => c.server_version().await,
             Conn::Postgres(c) => c.server_version().await,
+            Conn::Sqlite(c) => c.server_version().await,
         }
     }
 }
@@ -230,6 +239,7 @@ async fn create_conn(params: &ConnParams) -> Result<Conn, String> {
     match params.db_type.as_str() {
         "mysql" => Ok(Conn::Mysql(mysql_db::MysqlConn::connect(params).await?)),
         "postgres" => Ok(Conn::Postgres(postgres_db::PgConn::connect(params).await?)),
+        "sqlite" => Ok(Conn::Sqlite(sqlite_db::SqliteConn::connect(params).await?)),
         other => Err(format!("Unsupported database type: {other}")),
     }
 }
@@ -270,6 +280,8 @@ async fn use_database(id: String, database: String, state: State<'_, AppState>) 
         Conn::Mysql(c) => c.use_database(&database).await,
         // Postgres: database = koneksi tersendiri; tidak ada 'USE' runtime di sini.
         Conn::Postgres(_) => Ok(()),
+        // SQLite: satu file = satu database; tidak ada 'USE'.
+        Conn::Sqlite(_) => Ok(()),
     }
 }
 

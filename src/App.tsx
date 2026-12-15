@@ -118,7 +118,7 @@ export default function App() {
             onClick={() => setActiveConn(c.id)}
             title={c.version}
           >
-            {c.dbType === "mysql" ? "🐬" : "🐘"} {c.name}
+            {c.dbType === "mysql" ? "🐬" : c.dbType === "postgres" ? "🐘" : "🪶"} {c.name}
             <button
               className="chip-x"
               title="Disconnect"
@@ -156,7 +156,7 @@ export default function App() {
       {connections.length === 0 ? (
         <div className="welcome">
           <h1>OpenSyog</h1>
-          <p>MySQL / MariaDB / PostgreSQL client — multi OS</p>
+          <p>MySQL / MariaDB / PostgreSQL / SQLite client — multi OS</p>
           <button className="big" onClick={() => setDialogOpen(true)}>
             New Connection
           </button>
@@ -165,7 +165,7 @@ export default function App() {
               <h3>Saved connections</h3>
               {savedList.map((sc) => (
                 <div key={sc.id} className="saved-item" onClick={() => doConnectSaved(sc.id)}>
-                  {sc.db_type === "mysql" ? "🐬" : "🐘"} {sc.name}
+                  {sc.db_type === "mysql" ? "🐬" : sc.db_type === "postgres" ? "🐘" : "🪶"} {sc.name}
                   {sc.ssh && <span className="tag">SSH</span>}
                   <span className="muted">
                     {sc.host}:{sc.port}
@@ -368,7 +368,7 @@ export default function App() {
                     }}
                   >
                     <span className="conn-main">
-                      {sc.db_type === "mysql" ? "🐬" : "🐘"}
+                      {sc.db_type === "mysql" ? "🐬" : sc.db_type === "postgres" ? "🐘" : "🪶"}
                       <span className="conn-name" title={sc.name}>{sc.name}</span>
                       {sc.ssh && <span className="tag">SSH</span>}
                     </span>

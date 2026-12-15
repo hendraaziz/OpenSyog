@@ -13,7 +13,7 @@ export default function Toolbar() {
       {conn ? (
         <>
           <span className="tb-conn">
-            {conn.dbType === "mysql" ? "🐬" : "🐘"} {conn.name}
+            {conn.dbType === "mysql" ? "🐬" : conn.dbType === "postgres" ? "🐘" : "🪶"} {conn.name}
           </span>
           <select
             className="tb-db"

@@ -76,6 +76,21 @@ export default function ConnectionDialog({
   const setSsh = (k: string, v: any) =>
     setForm((f) => ({ ...f, ssh: { ...f.ssh, [k]: v } }));
 
+  const isSqlite = form.db_type === "sqlite";
+  const defaultName = () =>
+    isSqlite ? (form.database.split(/[\\/]/).pop() || "SQLite") : `${form.host}:${form.port}`;
+  const pickDbFile = async () => {
+    const file = await open({
+      multiple: false,
+      title: "Pilih / buat file database SQLite",
+      filters: [
+        { name: "SQLite", extensions: ["db", "sqlite", "sqlite3", "db3"] },
+        { name: "Semua file", extensions: ["*"] },
+      ],
+    });
+    if (file) set("database", file as string);
+  };
+
   const testOnly = async () => {
     setBusy(true);
     setError(null);
@@ -91,7 +106,7 @@ export default function ConnectionDialog({
           ssl: form.ssl,
           ssh: form.use_ssh ? sshFromForm() : null,
         },
-        form.name || `${form.host}:${form.port}`
+        form.name || defaultName()
       );
       onClose();
     } catch (e: any) {
@@ -107,7 +122,7 @@ export default function ConnectionDialog({
     try {
       const saved: SavedConnection = {
         id: edit?.id ?? crypto.randomUUID(),
-        name: form.name || `${form.host}:${form.port}`,
+        name: form.name || defaultName(),
         db_type: form.db_type,
         host: form.host,
         port: form.port,
@@ -200,14 +215,31 @@ export default function ConnectionDialog({
           <select
             value={form.db_type}
             onChange={(e) => {
-              set("db_type", e.target.value);
-              set("port", e.target.value === "mysql" ? 3306 : 5432);
+              const t = e.target.value;
+              set("db_type", t);
+              set("port", t === "mysql" ? 3306 : t === "postgres" ? 5432 : 0);
             }}
           >
             <option value="mysql">MySQL / MariaDB</option>
             <option value="postgres">PostgreSQL</option>
+            <option value="sqlite">SQLite</option>
           </select>
         </label>
+        {isSqlite && (
+          <div className="row">
+            <label className="grow">
+              File database SQLite
+              <input
+                value={form.database}
+                onChange={(e) => set("database", e.target.value)}
+                placeholder="/path/ke/database.sqlite (dibuat bila belum ada)"
+              />
+            </label>
+            <button onClick={pickDbFile}>Browse…</button>
+          </div>
+        )}
+        {!isSqlite && (
+          <>
         <div className="row">
           <label className="grow">
             Host
@@ -313,6 +345,8 @@ export default function ConnectionDialog({
               Host/port di atas = tujuan setelah tunnel (mis. 127.0.0.1:3306 di server SSH).
             </p>
           </div>
+        )}
+          </>
         )}
 
         {error && <div className="error">{error}</div>}
