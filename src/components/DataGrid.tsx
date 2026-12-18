@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { save, confirm as tauriConfirm } from "@tauri-apps/plugin-dialog";
+import { save, confirm as tauriConfirm, message } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { useStore, QueryResult, TableSchema } from "../store";
 
@@ -28,6 +28,9 @@ type Props = {
 };
 
 type CopyFormat = "tsv" | "csv" | "json" | "sql" | "html";
+
+const notify = (m: string, kind: "error" | "warning" | "info" = "error") =>
+  void message(m, { title: "OpenSyog", kind });
 
 export default function DataGrid(props: Props) {
   const tab = useStore((s) => s.queryTabs.find((t) => t.id === s.activeQueryTabId));
@@ -160,6 +163,21 @@ export default function DataGrid(props: Props) {
     const { rowIdx, colIdx, value, isNull } = edit;
     const newVal = isNull ? null : value;
 
+    // Tidak ada perubahan nilai -> jangan jalankan UPDATE (hindari simpan tak sengaja),
+    // cukup selesaikan edit / pindah baris sesuai arah navigasi.
+    const prevVal = saved(rowIdx, colIdx);
+    const changed =
+      isNull !== (prevVal === null) || (!isNull && value !== String(prevVal ?? ""));
+    if (!changed) {
+      setEdit(null);
+      if (dir === "down" && rowIdx + 1 < result.rows.length) {
+        setEdit({ rowIdx: rowIdx + 1, colIdx, value: String(result.rows[rowIdx + 1][colIdx] ?? ""), isNull: result.rows[rowIdx + 1][colIdx] === null });
+      } else if (dir === "up" && rowIdx > 0) {
+        setEdit({ rowIdx: rowIdx - 1, colIdx, value: String(result.rows[rowIdx - 1][colIdx] ?? ""), isNull: result.rows[rowIdx - 1][colIdx] === null });
+      }
+      return;
+    }
+
     const where = whereForRow(result.rows[rowIdx]);
     const sql = `UPDATE ${quote(String(props.database))}.${quote(String(props.tableName))} SET ${quote(result.columns[colIdx])} = ${sqlValue(newVal)} WHERE ${where}`;
     try {
@@ -188,7 +206,7 @@ export default function DataGrid(props: Props) {
         setEdit({ rowIdx: rowIdx - 1, colIdx, value: String(newRows[rowIdx - 1][colIdx] ?? ""), isNull: newRows[rowIdx - 1][colIdx] === null });
       }
     } catch (e: any) {
-      alert(`Update gagal: ${e}`);
+      notify(`Update gagal: ${e}`);
       setEdit(null);
     }
   };
@@ -201,7 +219,7 @@ export default function DataGrid(props: Props) {
       try {
         await invoke("execute", { id: props.connId, sql });
       } catch (e: any) {
-        alert(`Delete baris ${i + 1} gagal: ${e}`);
+        notify(`Delete baris ${i + 1} gagal: ${e}`);
         break;
       }
     }
@@ -242,7 +260,7 @@ export default function DataGrid(props: Props) {
       setInsertModal(null);
       if (props.onRefresh) props.onRefresh();
     } catch (e: any) {
-      alert(`Insert gagal: ${e}`);
+      notify(`Insert gagal: ${e}`);
     }
   };
 
@@ -257,7 +275,7 @@ export default function DataGrid(props: Props) {
       useStore.setState({ statusMessage: "1 row duplicated" });
       if (props.onRefresh) props.onRefresh();
     } catch (e: any) {
-      alert(`Duplicate gagal: ${e}`);
+      notify(`Duplicate gagal: ${e}`);
     }
   };
 
@@ -452,7 +470,7 @@ export default function DataGrid(props: Props) {
       useStore.setState({ statusMessage: `${matrix.length} baris baru diisi dari paste` });
     } else if (cellSel && Math.min(cellSel.r1, cellSel.r2) < viewRows.length) {
       // DATA LAMA: tindih HANYA baris aktif (satu baris), mulai kolom aktif
-      if (pkColumns.length === 0) { alert("Paste update butuh primary key pada tabel ini."); return; }
+      if (pkColumns.length === 0) { notify("Paste update butuh primary key pada tabel ini."); return; }
       const i = cellSel.r2;
       const c0 = cellSel.c2;
       const row = viewRows[i];
@@ -470,7 +488,7 @@ export default function DataGrid(props: Props) {
         await invoke("execute", { id: props.connId, sql });
         useStore.setState({ statusMessage: "1 baris di-update dari paste" });
         if (props.onRefresh) props.onRefresh();
-      } catch (err: any) { alert(`Paste gagal: ${err}`); }
+      } catch (err: any) { notify(`Paste gagal: ${err}`); }
     } else {
       // tak ada target: tambah baris baru mulai kolom 0
       setPending((pv) => [
@@ -511,7 +529,7 @@ export default function DataGrid(props: Props) {
         const j = result.columns.indexOf(rc);
         const cell = pending[pi][j];
         if (!cell.set || cell.value === null || cell.value === "") {
-          alert(`Baris baru #${pi + 1}: kolom "${rc}" wajib diisi.`);
+          notify(`Baris baru #${pi + 1}: kolom "${rc}" wajib diisi.`);
           return;
         }
       }
@@ -540,7 +558,7 @@ export default function DataGrid(props: Props) {
         useStore.setState({ statusMessage: `Menyimpan baris baru… ${ins}/${total} (${pct}%)` });
       } catch (e: any) {
         failed = true;
-        alert(`Simpan baris baru gagal pada baris #${ins + 1} dari ${total}: ${e}`);
+        notify(`Simpan baris baru gagal pada baris #${ins + 1} dari ${total}: ${e}`);
         break;
       }
     }
@@ -572,7 +590,7 @@ export default function DataGrid(props: Props) {
       const limit = props.limit ?? 1000;
       const last = Math.max(0, Math.floor((Math.max(1, total2) - 1) / limit) * limit);
       props.onOffsetChange?.(last);
-    } catch (e: any) { alert(`Gagal ke halaman akhir: ${e}`); }
+    } catch (e: any) { notify(`Gagal ke halaman akhir: ${e}`); }
   };
 
   const onGridKeyDown = (e: any) => {

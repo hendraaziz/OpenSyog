@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useStore } from "../store";
 import { insertAtCursor } from "../editorBridge";
-import { confirm as tauriConfirm } from "@tauri-apps/plugin-dialog";
+import { confirm as tauriConfirm, message } from "@tauri-apps/plugin-dialog";
 import ContextMenu, { MenuItem } from "./ContextMenu";
 
 const GROUPS: { key: keyof DbObjects; label: string; icon: string }[] = [
@@ -28,6 +28,9 @@ type MenuTarget =
   | { kind: "group"; connId: string; db: string; group: string }
   | { kind: "server"; connId: string }
   | null;
+
+const notify = (m: string, kind: "error" | "warning" | "info" = "error") =>
+  void message(m, { title: "OpenSyog", kind });
 
 export default function ObjectBrowser() {
   const { connections, activeConnId, tableFilter, setTableFilter, tableData } = useStore();
@@ -69,7 +72,7 @@ export default function ObjectBrowser() {
         await useStore.getState().selectDatabase(connId, refreshDb);
       }
     } catch (e: any) {
-      alert(`SQL gagal: ${e}`);
+      notify(`SQL gagal: ${e}`);
     }
   };
 
@@ -435,7 +438,7 @@ export default function ObjectBrowser() {
               .getState()
               .setStatus(`Dump ${table}: ${n} baris → ${path}`);
           } catch (e: any) {
-            alert(`Dump gagal: ${e}`);
+            notify(`Dump gagal: ${e}`);
           }
         },
       },
@@ -467,7 +470,7 @@ export default function ObjectBrowser() {
             useStore.getState().refreshConn(connId);
             useStore.getState().selectDatabase(connId, db);
           } catch (e: any) {
-            alert(`Import gagal: ${e}`);
+            notify(`Import gagal: ${e}`);
           }
         },
       },

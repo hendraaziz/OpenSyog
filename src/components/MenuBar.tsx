@@ -1,3 +1,4 @@
+import { message } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store";
 import { getRunSql, openSearch } from "../editorBridge";
@@ -6,6 +7,9 @@ interface MenuDef {
   label: string;
   items: { label: string; onClick?: () => void; shortcut?: string; disabled?: boolean; sep?: boolean }[];
 }
+
+const notify = (m: string, kind: "error" | "warning" | "info" = "error") =>
+  void message(m, { title: "OpenSyog", kind });
 
 export default function MenuBar() {
   const [open, setOpen] = useState<string | null>(null);
@@ -27,7 +31,7 @@ export default function MenuBar() {
   const canRun = Boolean(activeConn && activeTab);
 
   const run = (sql: string, confirmMsg?: string) => {
-    if (!activeConn) return alert("Tidak ada koneksi aktif");
+    if (!activeConn) return notify("Tidak ada koneksi aktif");
     if (confirmMsg && !window.confirm(confirmMsg)) return;
     import("@tauri-apps/api/core").then(({ invoke }) =>
       invoke("execute", { id: activeConn.id, sql })
@@ -36,7 +40,7 @@ export default function MenuBar() {
           if (activeConn.activeDatabase)
             return s.selectDatabase(activeConn.id, activeConn.activeDatabase);
         })
-        .catch((e) => alert(`SQL gagal: ${e}`))
+        .catch((e) => notify(`SQL gagal: ${e}`))
     );
   };
 
@@ -169,7 +173,7 @@ export default function MenuBar() {
     },
     {
       label: "Help",
-      items: [{ label: "About OpenSyog", onClick: () => alert("OpenSyog 0.1.4\nMulti-OS MySQL/MariaDB/PostgreSQL/SQLite client") }],
+      items: [{ label: "About OpenSyog", onClick: () => notify("OpenSyog 0.1.4\nMulti-OS MySQL/MariaDB/PostgreSQL/SQLite client", "info") }],
     },
   ];
 
