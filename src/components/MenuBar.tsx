@@ -177,7 +177,7 @@ export default function MenuBar() {
     },
     {
       label: "Help",
-      items: [{ label: "About OpenSyog", onClick: () => notify("OpenSyog 0.1.4\nMulti-OS MySQL/MariaDB/PostgreSQL/SQLite client", "info") }],
+      items: [{ label: "About OpenSyog", onClick: () => notify("OpenSyog 0.1.5\nMulti-OS MySQL/MariaDB/PostgreSQL/SQLite client", "info") }],
     },
   ];
 

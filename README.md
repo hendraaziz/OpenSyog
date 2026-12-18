@@ -86,6 +86,14 @@ Download installer dari halaman **[GitHub Releases](../../releases/latest)** —
 - Export query/tabel ke **CSV, TSV, JSON, SQL INSERT, HTML**
 - Dump tabel ke file SQL (DDL + data), import CSV ke tabel
 
+#### AI, Pencarian & Produktivitas (baru di 0.1.5)
+- **Asisten AI SQL** — generate SQL dari bahasa natural, Explain, dan Fix-error. Provider: OpenAI, Claude, Gemini, atau endpoint OpenAI-compatible/Ollama. Hanya skema (nama tabel/kolom) yang dikirim, tanpa data; API key di OS keyring.
+- **Database-wide search** (Ctrl+Shift+F) — cari nama tabel/kolom/view lintas database
+- **Edit hasil query** gaya Navicat — pilih tabel di dropdown, edit instan, simpan per baris/rollback saat error (MySQL/MariaDB)
+- **Menu klik-kanan** di grid & editor; **Format SQL**, **Run/Run All**, **EXPLAIN**, **Find & Replace**, **snippet SQL**
+- **Import koneksi dari DBeaver** (data-sources.json), **koneksi berwarna** (penanda prod/dev)
+- **Export Markdown & XLSX**; **dark mode** (toggle tema)
+
 ---
 
 ### Cara Pakai
@@ -226,6 +234,14 @@ Download installers from the **[GitHub Releases](../../releases/latest)** page �
 #### Export & Import
 - Export query/table results to **CSV, TSV, JSON, SQL INSERT, HTML**
 - Dump tables to SQL files (DDL + data), import CSV into tables
+
+#### AI, Search & Productivity (new in 0.1.5)
+- **AI SQL assistant** — generate SQL from natural language, Explain, and Fix-error. Providers: OpenAI, Claude, Gemini, or any OpenAI-compatible/Ollama endpoint. Only the schema (table/column names) is sent, never row data; API key in the OS keyring.
+- **Database-wide search** (Ctrl+Shift+F) — find table/column/view names across databases
+- **Editable query results** Navicat-style — pick a table from the dropdown, edit inline, save per row / rollback on error (MySQL/MariaDB)
+- **Right-click menus** in grid & editor; **Format SQL**, **Run/Run All**, **EXPLAIN**, **Find & Replace**, **SQL snippets**
+- **Import connections from DBeaver** (data-sources.json), **color-coded connections** (prod/dev marker)
+- **Markdown & XLSX export**; **dark mode** (theme toggle)
 
 ---
 
