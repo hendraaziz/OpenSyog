@@ -14,6 +14,7 @@ import CopyDatabase from "./components/CopyDatabase";
 import ObjectSearch from "./components/ObjectSearch";
 import ImportDBeaver from "./components/ImportDBeaver";
 import AiAssistant from "./components/AiAssistant";
+import UpdateDialog, { UpdateInfo } from "./components/UpdateDialog";
 
 export default function App() {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -30,6 +31,7 @@ export default function App() {
   const [objSearch, setObjSearch] = useState(false);
   const [importDbeaver, setImportDbeaver] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const {
     connections,
     activeConnId,
@@ -75,6 +77,32 @@ export default function App() {
     window.addEventListener("opensyog:import-dbeaver", idb);
     const ai = () => setAiOpen(true);
     window.addEventListener("opensyog:ai-assistant", ai);
+    // Cek update otomatis saat startup (bisa dimatikan -> manual)
+    if (localStorage.getItem("opensyog.autoUpdate") !== "off") {
+      import("@tauri-apps/api/core").then(({ invoke }) =>
+        invoke<UpdateInfo | null>("check_update").then((u) => { if (u) setUpdate(u); }).catch(() => {})
+      );
+    }
+    const cu = () => {
+      import("@tauri-apps/api/core").then(async ({ invoke }) => {
+        try {
+          const u = await invoke<UpdateInfo | null>("check_update");
+          if (u) setUpdate(u);
+          else { const { message } = await import("@tauri-apps/plugin-dialog"); await message("Anda sudah memakai versi terbaru.", { title: "OpenSyog", kind: "info" }); }
+        } catch (e) {
+          const { message } = await import("@tauri-apps/plugin-dialog");
+          await message("Gagal cek update: " + String(e), { title: "OpenSyog", kind: "error" });
+        }
+      });
+    };
+    window.addEventListener("opensyog:check-update", cu);
+    const tau = async () => {
+      const off = localStorage.getItem("opensyog.autoUpdate") === "off";
+      localStorage.setItem("opensyog.autoUpdate", off ? "on" : "off");
+      const { message } = await import("@tauri-apps/plugin-dialog");
+      await message(`Cek update otomatis saat buka: ${off ? "AKTIF" : "NONAKTIF"}.`, { title: "OpenSyog", kind: "info" });
+    };
+    window.addEventListener("opensyog:toggle-autoupdate", tau);
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "f" || e.key === "F")) {
         e.preventDefault();
@@ -87,6 +115,8 @@ export default function App() {
       window.removeEventListener("opensyog:object-search", os);
       window.removeEventListener("opensyog:import-dbeaver", idb);
       window.removeEventListener("opensyog:ai-assistant", ai);
+      window.removeEventListener("opensyog:check-update", cu);
+      window.removeEventListener("opensyog:toggle-autoupdate", tau);
       window.removeEventListener("keydown", key);
       window.removeEventListener("opensyog:new-connection", open);
       window.removeEventListener("opensyog:user-management", um);
@@ -466,6 +496,7 @@ export default function App() {
       {objSearch && activeConnId && <ObjectSearch connId={activeConnId} onClose={() => setObjSearch(false)} />}
       {importDbeaver && <ImportDBeaver onClose={() => setImportDbeaver(false)} />}
       {aiOpen && <AiAssistant connId={activeConnId} onClose={() => setAiOpen(false)} />}
+      {update && <UpdateDialog info={update} onClose={() => setUpdate(null)} />}
       {promptState && (
         <div className="modal-backdrop" onClick={() => useStore.getState().promptCancel()}>
           <div className="modal prompt-modal" onClick={(e) => e.stopPropagation()}>

@@ -857,3 +857,4 @@ td.ro-cell { background: var(--surface-2); color: var(--muted); }
 .ai-out pre { margin: 0; padding: 10px; max-height: 40vh; overflow: auto; white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .ok-inline { color: var(--success); font-size: 12px; }
 .ai-test { align-items: center; gap: 8px; }
+.update-notes { max-height: 30vh; overflow: auto; white-space: pre-wrap; background: var(--surface-2); border: 1px solid var(--border-light); border-radius: 4px; padding: 8px 10px; font-size: 12px; margin: 8px 0; }

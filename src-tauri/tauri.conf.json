@@ -32,6 +32,15 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/hendraaziz/OpenSyog/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU1MEYxOEVERDJCRUJBQkQKUldTOXVyN1M3UmdQVlpZckJ2VmtYcHdkTkJtSE04b09XOTc1dVdGRkF6UTlQLzlwQmV4dHVIV0IK"
+    }
   }
 }

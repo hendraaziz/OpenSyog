@@ -428,6 +428,45 @@ fn get_saved_ssh_password(id: String) -> Option<String> {
 }
 
 /// Simpan password SSH ke keyring terpisah.
+use tauri_plugin_updater::UpdaterExt;
+
+#[derive(serde::Serialize)]
+struct UpdateInfo {
+    version: String,
+    current: String,
+    notes: String,
+    date: Option<String>,
+}
+
+/// Cek apakah ada versi lebih baru. None bila sudah terbaru.
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    match updater.check().await.map_err(|e| e.to_string())? {
+        Some(u) => Ok(Some(UpdateInfo {
+            version: u.version.clone(),
+            current: u.current_version.clone(),
+            notes: u.body.clone().unwrap_or_default(),
+            date: u.date.map(|d| d.to_string()),
+        })),
+        None => Ok(None),
+    }
+}
+
+/// Unduh + pasang update lalu restart aplikasi.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    if let Some(update) = updater.check().await.map_err(|e| e.to_string())? {
+        update
+            .download_and_install(|_chunk, _total| {}, || {})
+            .await
+            .map_err(|e| e.to_string())?;
+        app.restart();
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn ai_sql(req: ai::AiRequest) -> Result<String, String> {
     let key = saved_conns::get_ai_key(&req.provider).unwrap_or_default();
@@ -689,6 +728,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             connections: Mutex::new(HashMap::new()),
         })
@@ -723,6 +763,8 @@ pub fn run() {
             store_ai_key,
             has_ai_key,
             delete_ai_key,
+            check_update,
+            install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
