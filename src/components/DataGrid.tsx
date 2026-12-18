@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save, confirm as tauriConfirm, message } from "@tauri-apps/plugin-dialog";
 import { writeTextFile, writeFile } from "@tauri-apps/plugin-fs";
+import ContextMenu, { MenuItem } from "./ContextMenu";
 import { useStore, QueryResult, TableSchema } from "../store";
 
 interface EditState {
@@ -59,6 +60,8 @@ export default function DataGrid(props: Props) {
   const [showFilter, setShowFilter] = useState(false);
   const [insertModal, setInsertModal] = useState<Record<string, { value: string; isNull: boolean }> | null>(null);
   const [cellSel, setCellSel] = useState<{ r1: number; c1: number; r2: number; c2: number } | null>(null);
+  const [ctx, setCtx] = useState<{ x: number; y: number; r: number; c: number } | null>(null);
+  const [cellDetail, setCellDetail] = useState<{ col: string; value: any } | null>(null);
   const draggingRef = useRef(false);
   type PCell = { set: boolean; value: string | null };
   const [pending, setPending] = useState<PCell[][]>([]);
@@ -445,6 +448,39 @@ export default function DataGrid(props: Props) {
   const vStart = Math.max(0, Math.floor(scrollTop / ROW_H) - 15);
   const vEnd = Math.min(total, vStart + Math.ceil(viewH / ROW_H) + 30);
   const renderedRows = viewRows.slice(vStart, vEnd);
+
+  const gridMenu = (): MenuItem[] => {
+    if (!ctx || !result) return [];
+    const col = result.columns[ctx.c];
+    const val = viewRows[ctx.r]?.[ctx.c];
+    const items: MenuItem[] = [
+      { label: "↑ Urutkan naik", onClick: () => setSort({ col, dir: "asc" }) },
+      { label: "↓ Urutkan turun", onClick: () => setSort({ col, dir: "desc" }) },
+    ];
+    if (sort) items.push({ label: "✕ Hapus urutan", onClick: () => setSort(null) });
+    items.push({ separator: true, label: "" });
+    items.push({ label: `Filter: ${col} = nilai sel ini`, onClick: () => setFilters((fs) => [...fs, { col, op: "=", value: val === null ? "" : String(val) }]) });
+    items.push({ label: "Buka panel filter…", onClick: () => setShowFilter(true) });
+    items.push({ separator: true, label: "" });
+    items.push({ label: "Salin sel", onClick: () => navigator.clipboard.writeText(val === null ? "NULL" : String(val)) });
+    items.push({ label: "Salin baris (TSV)", onClick: () => navigator.clipboard.writeText((viewRows[ctx.r] ?? []).map((x) => (x === null ? "NULL" : String(x))).join("\t")) });
+    items.push({ label: "Salin nama kolom", onClick: () => navigator.clipboard.writeText(col) });
+    items.push({ separator: true, label: "" });
+    items.push({ label: "Detail sel…", onClick: () => setCellDetail({ col, value: val }) });
+    if (editable) {
+      items.push({ separator: true, label: "" });
+      items.push({ label: "Edit sel", onClick: () => setEdit({ rowIdx: ctx.r, colIdx: ctx.c, value: val === null ? "" : String(val), isNull: val === null }) });
+      items.push({ label: "Duplikat baris", onClick: () => duplicateRow(ctx.r) });
+      items.push(
+        selected.size > 0
+          ? { label: `Hapus ${selected.size} baris terpilih`, onClick: () => deleteRows([...selected]) }
+          : { label: "Hapus baris ini", onClick: () => deleteRows([ctx.r]) }
+      );
+    }
+    items.push({ separator: true, label: "" });
+    items.push({ label: "Export…", onClick: () => { setCopyModalMode("export"); setCopyModal(true); } });
+    return items;
+  };
 
   // ===== seleksi sel ala Excel: block, copy (TSV), paste (update) =====
   const inSel = (i: number, j: number) => {
@@ -865,6 +901,11 @@ export default function DataGrid(props: Props) {
                       data-r={i}
                       data-c={j}
                       className={(v === null ? "null " : "") + (inSel(i, j) ? "cell-sel" : "")}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setCtx({ x: e.clientX, y: e.clientY, r: i, c: j });
+                      }}
                       onMouseDown={(e) => {
                         if (edit) return;
                         gridRef.current?.focus();
@@ -1010,6 +1051,31 @@ export default function DataGrid(props: Props) {
               >
                 {copyModalMode === "copy" ? "Copy ke clipboard" : "Simpan file…"}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={gridMenu()} onClose={() => setCtx(null)} />}
+
+      {cellDetail && (
+        <div className="modal-backdrop" onClick={() => setCellDetail(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Detail sel — {cellDetail.col}</h2>
+            <textarea
+              className="cell-detail-text"
+              readOnly
+              value={cellDetail.value === null ? "NULL" : String(cellDetail.value)}
+            />
+            <div className="modal-actions">
+              <button
+                onClick={() =>
+                  navigator.clipboard.writeText(cellDetail.value === null ? "" : String(cellDetail.value))
+                }
+              >
+                Salin
+              </button>
+              <button onClick={() => setCellDetail(null)}>Tutup</button>
             </div>
           </div>
         </div>

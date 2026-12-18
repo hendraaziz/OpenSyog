@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { EditorView, keymap } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
 import { sql } from "@codemirror/lang-sql";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, toggleComment, selectAll } from "@codemirror/commands";
 import { autocompletion } from "@codemirror/autocomplete";
 import { search, searchKeymap } from "@codemirror/search";
 import { useStore, QueryTab } from "../store";
-import { setEditorView } from "../editorBridge";
+import { setEditorView, getRunSql, getAllSql, replaceAllSql, openSearch } from "../editorBridge";
 import { statementAtCursor } from "../sqlUtil";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
+import ContextMenu, { MenuItem } from "./ContextMenu";
 import TableDesigner from "./TableDesigner";
 import SchemaDesigner from "./SchemaDesigner";
 
@@ -46,6 +47,8 @@ export default function SqlEditor() {
   const activeTabId = useStore((s) => s.activeQueryTabId);
   const tab = useStore((s) => s.queryTabs.find((t) => t.id === s.activeQueryTabId));
   const activeConnId = useStore((s) => s.activeConnId);
+  const conn = useStore((s) => s.connections.find((c) => c.id === activeConnId));
+  const [ectx, setEctx] = useState<{ x: number; y: number } | null>(null);
   // filter di luar selektor: selektor yang mengembalikan array baru tiap render
   // memicu infinite re-render (useSyncExternalStore)
   const tabs = useStore((s) => s.queryTabs).filter((t) => t.connId === activeConnId);
@@ -195,6 +198,61 @@ export default function SqlEditor() {
     };
   }, [activeTabId, tab?.connId]);
 
+  const copySel = () => {
+    const v = viewRef.current;
+    if (!v) return;
+    const { from, to } = v.state.selection.main;
+    navigator.clipboard.writeText(v.state.sliceDoc(from, to));
+  };
+  const cutSel = () => {
+    const v = viewRef.current;
+    if (!v) return;
+    const { from, to } = v.state.selection.main;
+    navigator.clipboard.writeText(v.state.sliceDoc(from, to));
+    if (from !== to) v.dispatch({ changes: { from, to, insert: "" } });
+    v.focus();
+  };
+  const pasteClip = async () => {
+    const v = viewRef.current;
+    if (!v) return;
+    try {
+      const t = await navigator.clipboard.readText();
+      const { from, to } = v.state.selection.main;
+      v.dispatch({ changes: { from, to, insert: t }, selection: { anchor: from + t.length } });
+      v.focus();
+    } catch {
+      /* clipboard tidak tersedia */
+    }
+  };
+  const doFormatEditor = async () => {
+    const all = getAllSql();
+    if (!all || !all.trim()) return;
+    try {
+      // @ts-ignore dependency opsional (npm i sql-formatter)
+      const mod: any = await import("sql-formatter");
+      const language =
+        conn?.dbType === "postgres" ? "postgresql" : conn?.dbType === "sqlite" ? "sqlite" : "mysql";
+      replaceAllSql(mod.format(all, { language, keywordCase: "upper" }));
+      useStore.setState({ statusMessage: "SQL diformat" });
+    } catch (e) {
+      useStore.setState({ statusMessage: `Format gagal: ${e}` });
+    }
+  };
+  const editorMenu = (): MenuItem[] => [
+    { label: "▶ Run (kursor / seleksi)", onClick: () => { if (tab) useStore.getState().runQuery(tab.id, getRunSql() ?? undefined); } },
+    { label: "⏩ Run semua statement", onClick: () => { if (tab) useStore.getState().runAllQueries(tab.id); } },
+    { label: "🔬 Explain", onClick: () => { if (!tab) return; const q = (getRunSql() ?? "").trim().replace(/;+\s*$/, ""); if (q) useStore.getState().runQuery(tab.id, (conn?.dbType === "sqlite" ? "EXPLAIN QUERY PLAN " : "EXPLAIN ") + q); } },
+    { label: "✨ Format SQL", onClick: doFormatEditor },
+    { separator: true, label: "" },
+    { label: "Potong", onClick: cutSel },
+    { label: "Salin", onClick: copySel },
+    { label: "Tempel", onClick: pasteClip },
+    { label: "Pilih semua", onClick: () => { const v = viewRef.current; if (v) { selectAll(v); v.focus(); } } },
+    { separator: true, label: "" },
+    { label: "Comment / uncomment", onClick: () => { const v = viewRef.current; if (v) { toggleComment(v); v.focus(); } } },
+    { label: "Find / Replace…", onClick: () => openSearch() },
+  ];
+
   return (
     <div className="sql-editor">
       <div className="editor-tabs">
@@ -277,7 +335,15 @@ export default function SqlEditor() {
           />
         )
       ) : (
-        <div ref={ref} className="editor-body" />
+        <div
+          ref={ref}
+          className="editor-body"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setEctx({ x: e.clientX, y: e.clientY });
+          }}
+        />
       )}
       {closing && (
         <div className="modal-backdrop" onClick={() => setClosing(null)}>
@@ -315,6 +381,7 @@ export default function SqlEditor() {
           </div>
         </div>
       )}
+      {ectx && <ContextMenu x={ectx.x} y={ectx.y} items={editorMenu()} onClose={() => setEctx(null)} />}
     </div>
   );
 }

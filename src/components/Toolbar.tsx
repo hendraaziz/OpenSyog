@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useStore } from "../store";
 import { getRunSql, insertAtCursor, getAllSql, replaceAllSql } from "../editorBridge";
 
@@ -10,6 +10,14 @@ export default function Toolbar() {
   const canRun = Boolean(activeTabId && conn);
   const snippets = useStore((s) => s.snippets);
   const [showSnip, setShowSnip] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">(
+    () => (localStorage.getItem("opensyog.theme") === "dark" ? "dark" : "light")
+  );
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try { localStorage.setItem("opensyog.theme", theme); } catch { /* ignore */ }
+  }, [theme]);
+  const toggleTheme = () => setTheme((t) => (t === "dark" ? "light" : "dark"));
 
   const explain = () => {
     if (!activeTabId) return;
@@ -140,6 +148,13 @@ export default function Toolbar() {
       </div>
 
       <span className="spacer" />
+      <button
+        className="tb-btn theme-toggle"
+        title={theme === "dark" ? "Beralih ke tema terang" : "Beralih ke tema gelap"}
+        onClick={toggleTheme}
+      >
+        <span className="tb-ic">{theme === "dark" ? "☀️" : "🌙"}</span>
+      </button>
       <span className="tb-info">
         {conn?.version ? <span className="tb-version">{conn.version}</span> : null}
       </span>
