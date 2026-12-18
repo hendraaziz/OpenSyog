@@ -11,6 +11,7 @@ import TableInfo from "./components/TableInfo";
 import UserManagement from "./components/UserManagement";
 import ConnTransfer from "./components/ConnTransfer";
 import CopyDatabase from "./components/CopyDatabase";
+import ObjectSearch from "./components/ObjectSearch";
 
 export default function App() {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -24,6 +25,7 @@ export default function App() {
   const [transferMode, setTransferMode] = useState<"import" | "export" | null>(null);
   // modal pemilih koneksi saat app sudah terkoneksi (mirip welcome screen)
   const [connectModal, setConnectModal] = useState(false);
+  const [objSearch, setObjSearch] = useState(false);
   const {
     connections,
     activeConnId,
@@ -63,8 +65,19 @@ export default function App() {
     // matikan context menu bawaan webview (hindari menu "Reload" dll yang me-reset app)
     const noCtx = (e: MouseEvent) => e.preventDefault();
     window.addEventListener("contextmenu", noCtx);
+    const os = () => { if (useStore.getState().activeConnId) setObjSearch(true); };
+    window.addEventListener("opensyog:object-search", os);
+    const key = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "f" || e.key === "F")) {
+        e.preventDefault();
+        if (useStore.getState().activeConnId) setObjSearch(true);
+      }
+    };
+    window.addEventListener("keydown", key);
     return () => {
       window.removeEventListener("contextmenu", noCtx);
+      window.removeEventListener("opensyog:object-search", os);
+      window.removeEventListener("keydown", key);
       window.removeEventListener("opensyog:new-connection", open);
       window.removeEventListener("opensyog:user-management", um);
       window.removeEventListener("opensyog:import-connections", imp);
@@ -440,6 +453,7 @@ export default function App() {
       {userMgmt && <UserManagement onClose={() => setUserMgmt(false)} />}
       {transferMode && <ConnTransfer mode={transferMode} onClose={() => setTransferMode(null)} />}
       {copyDialog && <CopyDatabase />}
+      {objSearch && activeConnId && <ObjectSearch connId={activeConnId} onClose={() => setObjSearch(false)} />}
       {promptState && (
         <div className="modal-backdrop" onClick={() => useStore.getState().promptCancel()}>
           <div className="modal prompt-modal" onClick={(e) => e.stopPropagation()}>

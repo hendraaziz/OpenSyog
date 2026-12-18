@@ -829,3 +829,15 @@ th[title*="sort"] { cursor: pointer; }
 .edit-table-pick .hint-inline { color: var(--warning); font-size: 11px; }
 td.cell-dirty { background: var(--warning-soft); }
 td.ro-cell { background: var(--surface-2); color: var(--muted); }
+
+/* pencarian objek lintas-database */
+.os-input { width: 100%; padding: 7px 10px; font-size: 14px; margin: 8px 0; box-sizing: border-box; }
+.os-results { max-height: 50vh; overflow: auto; border: 1px solid var(--border-light); border-radius: 4px; }
+.os-group { border-bottom: 1px solid var(--border-light); padding: 4px 6px; }
+.os-table { cursor: pointer; padding: 3px 4px; border-radius: 3px; display: flex; align-items: center; gap: 6px; }
+.os-table:hover { background: var(--surface-hover); }
+.os-ic { opacity: 0.7; }
+.os-badge { font-size: 10px; background: var(--accent-soft); color: var(--accent); padding: 1px 6px; border-radius: 8px; margin-left: 4px; }
+.os-cols { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 0 2px 26px; }
+.os-col { font-size: 12px; background: var(--surface-2); border: 1px solid var(--border-light); border-radius: 3px; padding: 1px 7px; cursor: pointer; }
+.os-col:hover { background: var(--surface-active); border-color: var(--accent); }
