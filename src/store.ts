@@ -30,6 +30,7 @@ export interface SavedConnection {
   ssl: boolean;
   save_password: boolean;
   ssh: SshConfig | null;
+  color?: string | null;
 }
 
 export interface SshConfig {
@@ -63,6 +64,7 @@ export interface LiveConnInfo {
   activeDatabase: string | null;
   objects: DbObjects | null;
   schema: TableSchema[] | null;
+  color?: string | null;
 }
 
 export interface QueryTab {
@@ -224,6 +226,32 @@ interface Store {
   setPromptValue: (v: string) => void;
   promptSubmit: () => void;
   promptCancel: () => void;
+  snippets: Snippet[];
+  addSnippet: (name: string, sql: string) => void;
+  deleteSnippet: (id: string) => void;
+}
+
+export interface Snippet {
+  id: string;
+  name: string;
+  sql: string;
+}
+
+const SNIP_KEY = "opensyog.snippets";
+function loadSnippets(): Snippet[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(SNIP_KEY) || "[]");
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+function saveSnippets(list: Snippet[]) {
+  try {
+    localStorage.setItem(SNIP_KEY, JSON.stringify(list));
+  } catch {
+    /* localStorage tidak tersedia — abaikan */
+  }
 }
 
 let tabCounter = 0;
@@ -287,6 +315,19 @@ export const useStore = create<Store>((set, get) => ({
   promptState: null,
   queryMsg: null,
   copyDialog: null,
+  snippets: loadSnippets(),
+  addSnippet: (name, sql) =>
+    set((s) => {
+      const list = [...s.snippets, { id: crypto.randomUUID(), name, sql }];
+      saveSnippets(list);
+      return { snippets: list };
+    }),
+  deleteSnippet: (id) =>
+    set((s) => {
+      const list = s.snippets.filter((x) => x.id !== id);
+      saveSnippets(list);
+      return { snippets: list };
+    }),
 
   loadSaved: async () => {
     try {
@@ -305,6 +346,7 @@ export const useStore = create<Store>((set, get) => ({
       savedId: null,
       name,
       dbType: params.db_type,
+      color: null,
       version,
       databases: [],
       activeDatabase: null,
@@ -351,6 +393,7 @@ export const useStore = create<Store>((set, get) => ({
       savedId,
       name: saved?.name ?? savedId,
       dbType: saved?.db_type ?? "mysql",
+      color: saved?.color ?? null,
       version,
       databases: [],
       activeDatabase: null,

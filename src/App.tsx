@@ -118,7 +118,7 @@ export default function App() {
             onClick={() => setActiveConn(c.id)}
             title={c.version}
           >
-            {c.dbType === "mysql" ? "🐬" : c.dbType === "postgres" ? "🐘" : "🪶"} {c.name}
+            {c.color ? <span className="conn-dot" style={{ background: c.color }} /> : null}{c.dbType === "mysql" ? "🐬" : c.dbType === "postgres" ? "🐘" : "🪶"} {c.name}
             <button
               className="chip-x"
               title="Disconnect"

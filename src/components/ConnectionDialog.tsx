@@ -6,6 +6,7 @@ import { useStore, SavedConnection, SshConfig } from "../store";
 const emptyForm = {
   name: "",
   db_type: "mysql",
+  color: "",
   host: "127.0.0.1",
   port: 3306,
   user: "root",
@@ -32,6 +33,7 @@ export default function ConnectionDialog({
           ...emptyForm,
           name: edit.name,
           db_type: edit.db_type,
+          color: edit.color ?? "",
           host: edit.host,
           port: edit.port,
           user: edit.user,
@@ -124,6 +126,7 @@ export default function ConnectionDialog({
         id: edit?.id ?? crypto.randomUUID(),
         name: form.name || defaultName(),
         db_type: form.db_type,
+        color: form.color || null,
         host: form.host,
         port: form.port,
         user: form.user,
@@ -209,6 +212,23 @@ export default function ConnectionDialog({
             onChange={(e) => set("name", e.target.value)}
             placeholder="mis. Localhost Dev"
           />
+        </label>
+        <label>
+          Warna koneksi (penanda, mis. merah = produksi)
+          <div className="color-swatches">
+            {["", "#ef4444", "#f59e0b", "#10b981", "#3b82f6", "#8b5cf6", "#64748b"].map((col) => (
+              <button
+                key={col || "none"}
+                type="button"
+                className={"swatch" + (form.color === col ? " active" : "") + (col ? "" : " none")}
+                style={col ? { background: col } : undefined}
+                title={col || "Tanpa warna"}
+                onClick={() => set("color", col)}
+              >
+                {col ? "" : "×"}
+              </button>
+            ))}
+          </div>
         </label>
         <label>
           Database type

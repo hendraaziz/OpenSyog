@@ -31,6 +31,22 @@ export function getRunSql(): string | null {
   return sel.from !== sel.to ? doc.slice(sel.from, sel.to) : statementAtCursor(doc, sel.head);
 }
 
+/** Seluruh isi editor aktif (untuk format SQL). */
+export function getAllSql(): string | null {
+  const v = currentView;
+  if (!v) return null;
+  return v.state.doc.toString();
+}
+
+/** Ganti seluruh isi editor aktif. */
+export function replaceAllSql(text: string): boolean {
+  const v = currentView;
+  if (!v) return false;
+  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } });
+  v.focus();
+  return true;
+}
+
 /** Buka panel Find/Replace CodeMirror pada editor aktif. */
 export function openSearch(): boolean {
   const v = currentView;

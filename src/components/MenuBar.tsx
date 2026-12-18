@@ -1,4 +1,4 @@
-import { message } from "@tauri-apps/plugin-dialog";
+import { message, confirm as tauriConfirm } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store";
 import { getRunSql, openSearch } from "../editorBridge";
@@ -30,18 +30,18 @@ export default function MenuBar() {
   const activeTab = s.queryTabs.find((t) => t.id === s.activeQueryTabId);
   const canRun = Boolean(activeConn && activeTab);
 
-  const run = (sql: string, confirmMsg?: string) => {
+  const run = async (sql: string, confirmMsg?: string) => {
     if (!activeConn) return notify("Tidak ada koneksi aktif");
-    if (confirmMsg && !window.confirm(confirmMsg)) return;
-    import("@tauri-apps/api/core").then(({ invoke }) =>
-      invoke("execute", { id: activeConn.id, sql })
-        .then(() => s.refreshConn(activeConn.id))
-        .then(() => {
-          if (activeConn.activeDatabase)
-            return s.selectDatabase(activeConn.id, activeConn.activeDatabase);
-        })
-        .catch((e) => notify(`SQL gagal: ${e}`))
-    );
+    // Dialog konfirmasi native Tauri (window.confirm tidak andal di WKWebView)
+    if (confirmMsg && !(await tauriConfirm(confirmMsg, { title: "Konfirmasi", kind: "warning" }))) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("execute", { id: activeConn.id, sql });
+      await s.refreshConn(activeConn.id);
+      if (activeConn.activeDatabase) await s.selectDatabase(activeConn.id, activeConn.activeDatabase);
+    } catch (e) {
+      notify(`SQL gagal: ${e}`);
+    }
   };
 
   const promptDb = async () => {
@@ -151,6 +151,7 @@ export default function MenuBar() {
       label: "Tools",
       items: [
         { label: "Execute Query", shortcut: "F9", disabled: !canRun, onClick: () => activeTab && s.runQuery(activeTab.id, getRunSql() ?? undefined) },
+        { label: "Explain Query (EXPLAIN)", disabled: !canRun, onClick: () => { const sql = (getRunSql() ?? "").trim().replace(/;+\s*$/, ""); if (activeTab && sql) s.runQuery(activeTab.id, (activeConn?.dbType === "sqlite" ? "EXPLAIN QUERY PLAN " : "EXPLAIN ") + sql); } },
         { label: "Refresh Tree", shortcut: "F5", disabled: !activeConn, onClick: () => activeConn && s.refreshConn(activeConn.id) },
         { sep: true, label: "" },
         { label: "Export Result (CSV)", disabled: !activeTab?.result, onClick: () => document.dispatchEvent(new CustomEvent("opensyog:export-csv")) },

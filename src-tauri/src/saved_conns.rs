@@ -20,6 +20,8 @@ pub struct SavedConnection {
     pub save_password: bool,
     #[serde(default)]
     pub ssh: Option<SshParams>,
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

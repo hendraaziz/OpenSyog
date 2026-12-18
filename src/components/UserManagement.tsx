@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { confirm as tauriConfirm } from "@tauri-apps/plugin-dialog";
 import { useStore } from "../store";
 
 interface UserRow {
@@ -95,8 +96,8 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const dropUser = (u: UserRow) => {
-    if (!window.confirm(`Hapus user ${u.name}${isMysql ? `@${u.host}` : ""}?`)) return;
+  const dropUser = async (u: UserRow) => {
+    if (!(await tauriConfirm(`Hapus user ${u.name}${isMysql ? `@${u.host}` : ""}?`, { title: "Konfirmasi", kind: "warning" }))) return;
     run(
       isMysql ? `DROP USER '${u.name}'@'${u.host}'` : `DROP USER "${u.name}"`,
       `✔ User ${u.name} dihapus`

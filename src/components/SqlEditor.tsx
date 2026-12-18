@@ -52,7 +52,7 @@ export default function SqlEditor() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameVal, setRenameVal] = useState("");
   const [closing, setClosing] = useState<QueryTab | null>(null);
-  const PLACEHOLDER = "-- Tulis SQL di sini, F9 untuk eksekusi";
+  const PLACEHOLDER = "-- Tulis SQL di sini — F9 atau Ctrl/Cmd+Enter untuk eksekusi";
 
   // (re)create editor saat ganti tab aktif (skip tab designer — editor tidak dirender)
   useEffect(() => {
@@ -155,6 +155,17 @@ export default function SqlEditor() {
           keymap.of([
             {
               key: "F9",
+              run: (view) => {
+                const sel = view.state.selection.main;
+                const doc = view.state.doc.toString();
+                const sqlToRun = sel.from !== sel.to ? doc.slice(sel.from, sel.to) : statementAtCursor(doc, sel.head);
+                useStore.getState().runQuery(tab.id, sqlToRun);
+                return true;
+              },
+            },
+            {
+              key: "Mod-Enter",
+              preventDefault: true,
               run: (view) => {
                 const sel = view.state.selection.main;
                 const doc = view.state.doc.toString();

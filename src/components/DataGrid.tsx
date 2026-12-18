@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save, confirm as tauriConfirm, message } from "@tauri-apps/plugin-dialog";
-import { writeTextFile } from "@tauri-apps/plugin-fs";
+import { writeTextFile, writeFile } from "@tauri-apps/plugin-fs";
 import { useStore, QueryResult, TableSchema } from "../store";
 
 interface EditState {
@@ -27,7 +27,7 @@ type Props = {
   onShowAllChange?: (v: boolean) => void;
 };
 
-type CopyFormat = "tsv" | "csv" | "json" | "sql" | "html";
+type CopyFormat = "tsv" | "csv" | "json" | "sql" | "html" | "md" | "xlsx";
 
 const notify = (m: string, kind: "error" | "warning" | "info" = "error") =>
   void message(m, { title: "OpenSyog", kind });
@@ -309,6 +309,14 @@ export default function DataGrid(props: Props) {
         .join("\n");
       return `<table border="1">\n${th}${trs}\n</table>`;
     }
+    if (format === "md") {
+      const mdesc = (v: any) => String(v ?? "NULL").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+      const lines: string[] = [];
+      lines.push(`| ${result.columns.map((c) => (includeHeader ? mdesc(c) : " ")).join(" | ")} |`);
+      lines.push(`| ${result.columns.map(() => "---").join(" | ")} |`);
+      for (const r of selRows) lines.push(`| ${r.map(mdesc).join(" | ")} |`);
+      return lines.join("\n");
+    }
     const sep = format === "csv" ? "," : "\t";
     const esc = (v: any) =>
       v === null ? "NULL" : /[",\n\t]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
@@ -317,6 +325,7 @@ export default function DataGrid(props: Props) {
   };
 
   const doCopy = (format: CopyFormat, rowsOnly: boolean, includeHeader: boolean) => {
+    if (format === "xlsx") { notify("XLSX hanya tersedia untuk Export, bukan Copy."); return; }
     const content = buildContent(format, rowsOnly, includeHeader);
     navigator.clipboard.writeText(content);
     useStore.setState({ statusMessage: `Copied as ${format.toUpperCase()}` });
@@ -324,6 +333,28 @@ export default function DataGrid(props: Props) {
   };
 
   const doExport = async (format: CopyFormat, rowsOnly: boolean, includeHeader: boolean) => {
+    if (format === "xlsx") {
+      if (!result) return;
+      const selRows = rowsOnly && selected.size > 0 ? result.rows.filter((_, i) => selected.has(i)) : result.rows;
+      try {
+        // @ts-ignore dependency opsional (jalankan: npm i xlsx)
+        const XLSX: any = await import("xlsx");
+        const data = includeHeader ? [result.columns, ...selRows] : selRows;
+        const ws = XLSX.utils.aoa_to_sheet(data);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Result");
+        const buf: ArrayBuffer = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+        const file = await save({ title: "Export hasil (XLSX)", defaultPath: `${props.tableName ?? "result"}.xlsx` });
+        if (file) {
+          await writeFile(file, new Uint8Array(buf));
+          useStore.setState({ statusMessage: `Exported: ${file}` });
+        }
+      } catch (e) {
+        notify(`Export XLSX gagal: ${e}`);
+      }
+      setCopyModal(false);
+      return;
+    }
     const content = buildContent(format, rowsOnly, includeHeader);
     const file = await save({
       title: `Export hasil (${format.toUpperCase()})`,
@@ -950,10 +981,10 @@ export default function DataGrid(props: Props) {
               Format data — {selected.size > 0 ? `${selected.size} baris terpilih` : `semua ${result.rows.length} baris (pilih via checkbox utk sebagian)`}
             </p>
             <div className="format-grid">
-              {(["tsv", "csv", "json", "sql", "html"] as CopyFormat[]).map((f) => (
+              {(["tsv", "csv", "json", "sql", "html", "md", "xlsx"] as CopyFormat[]).map((f) => (
                 <label key={f} className="check">
-                  <input type="radio" name="copyfmt" defaultChecked={f === "tsv"} />
-                  {f.toUpperCase()}
+                  <input type="radio" name="copyfmt" value={f} defaultChecked={f === "tsv"} />
+                  {f === "md" ? "Markdown" : f.toUpperCase()}
                 </label>
               ))}
             </div>
