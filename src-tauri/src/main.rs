@@ -8,6 +8,7 @@ use tokio::sync::Mutex;
 pub mod mysql_db;
 pub mod postgres_db;
 pub mod sqlite_db;
+pub mod ai;
 pub mod saved_conns;
 pub mod ssh_tunnel;
 pub mod sycs;
@@ -428,6 +429,29 @@ fn get_saved_ssh_password(id: String) -> Option<String> {
 
 /// Simpan password SSH ke keyring terpisah.
 #[tauri::command]
+async fn ai_sql(req: ai::AiRequest) -> Result<String, String> {
+    let key = saved_conns::get_ai_key(&req.provider).unwrap_or_default();
+    ai::ai_complete(req, key).await
+}
+
+#[tauri::command]
+fn store_ai_key(provider: String, key: String) -> Result<(), String> {
+    saved_conns::store_ai_key(&provider, &key)
+}
+
+#[tauri::command]
+fn has_ai_key(provider: String) -> Result<bool, String> {
+    Ok(saved_conns::get_ai_key(&provider)
+        .map(|k| !k.is_empty())
+        .unwrap_or(false))
+}
+
+#[tauri::command]
+fn delete_ai_key(provider: String) -> Result<(), String> {
+    saved_conns::delete_ai_key(&provider)
+}
+
+#[tauri::command]
 fn store_ssh_password(id: String, password: String) -> Result<(), String> {
     keyring::Entry::new("OpenSyog", &format!("conn-{id}-ssh"))
         .map_err(|e| e.to_string())?
@@ -695,6 +719,10 @@ pub fn run() {
             dump_table,
             import_csv,
             log_error,
+            ai_sql,
+            store_ai_key,
+            has_ai_key,
+            delete_ai_key,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -145,6 +145,14 @@ export default function Toolbar() {
           <span className="tb-ic">📑</span>
           <span className="tb-lb">Snippets</span>
         </button>
+        <button
+          className="tb-btn"
+          title="Asisten AI SQL (generate / explain / fix)"
+          onClick={() => window.dispatchEvent(new CustomEvent("opensyog:ai-assistant"))}
+        >
+          <span className="tb-ic">🤖</span>
+          <span className="tb-lb">AI</span>
+        </button>
       </div>
 
       <span className="spacer" />

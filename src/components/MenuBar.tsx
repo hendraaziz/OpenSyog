@@ -154,6 +154,7 @@ export default function MenuBar() {
         { label: "Explain Query (EXPLAIN)", disabled: !canRun, onClick: () => { const sql = (getRunSql() ?? "").trim().replace(/;+\s*$/, ""); if (activeTab && sql) s.runQuery(activeTab.id, (activeConn?.dbType === "sqlite" ? "EXPLAIN QUERY PLAN " : "EXPLAIN ") + sql); } },
         { label: "Refresh Tree", shortcut: "F5", disabled: !activeConn, onClick: () => activeConn && s.refreshConn(activeConn.id) },
         { label: "Cari objek (DB-wide)…", shortcut: "Ctrl+Shift+F", disabled: !activeConn, onClick: () => window.dispatchEvent(new CustomEvent("opensyog:object-search")) },
+        { label: "Asisten AI SQL…", onClick: () => window.dispatchEvent(new CustomEvent("opensyog:ai-assistant")) },
         { sep: true, label: "" },
         { label: "Export Result (CSV)", disabled: !activeTab?.result, onClick: () => document.dispatchEvent(new CustomEvent("opensyog:export-csv")) },
         { sep: true, label: "" },

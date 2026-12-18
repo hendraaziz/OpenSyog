@@ -100,6 +100,27 @@ pub fn get_password(id: &str) -> Option<String> {
     entry_for(id).ok().and_then(|e| e.get_password().ok())
 }
 
+/// API key penyedia AI (service "OpenSyog", key "ai-<provider>").
+pub fn store_ai_key(provider: &str, key: &str) -> Result<(), String> {
+    Entry::new("OpenSyog", &format!("ai-{provider}"))
+        .map_err(|e| e.to_string())?
+        .set_password(key)
+        .map_err(|e| e.to_string())
+}
+
+pub fn get_ai_key(provider: &str) -> Option<String> {
+    Entry::new("OpenSyog", &format!("ai-{provider}"))
+        .ok()
+        .and_then(|e| e.get_password().ok())
+}
+
+pub fn delete_ai_key(provider: &str) -> Result<(), String> {
+    if let Ok(e) = Entry::new("OpenSyog", &format!("ai-{provider}")) {
+        let _ = e.delete_credential();
+    }
+    Ok(())
+}
+
 /// Ambil profil untuk connect: password dari keyring.
 pub fn resolve(id: &str) -> Option<SavedConnection> {
     list().into_iter().find(|c| c.id == id)

@@ -13,6 +13,7 @@ import ConnTransfer from "./components/ConnTransfer";
 import CopyDatabase from "./components/CopyDatabase";
 import ObjectSearch from "./components/ObjectSearch";
 import ImportDBeaver from "./components/ImportDBeaver";
+import AiAssistant from "./components/AiAssistant";
 
 export default function App() {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -28,6 +29,7 @@ export default function App() {
   const [connectModal, setConnectModal] = useState(false);
   const [objSearch, setObjSearch] = useState(false);
   const [importDbeaver, setImportDbeaver] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const {
     connections,
     activeConnId,
@@ -71,6 +73,8 @@ export default function App() {
     window.addEventListener("opensyog:object-search", os);
     const idb = () => setImportDbeaver(true);
     window.addEventListener("opensyog:import-dbeaver", idb);
+    const ai = () => setAiOpen(true);
+    window.addEventListener("opensyog:ai-assistant", ai);
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "f" || e.key === "F")) {
         e.preventDefault();
@@ -82,6 +86,7 @@ export default function App() {
       window.removeEventListener("contextmenu", noCtx);
       window.removeEventListener("opensyog:object-search", os);
       window.removeEventListener("opensyog:import-dbeaver", idb);
+      window.removeEventListener("opensyog:ai-assistant", ai);
       window.removeEventListener("keydown", key);
       window.removeEventListener("opensyog:new-connection", open);
       window.removeEventListener("opensyog:user-management", um);
@@ -460,6 +465,7 @@ export default function App() {
       {copyDialog && <CopyDatabase />}
       {objSearch && activeConnId && <ObjectSearch connId={activeConnId} onClose={() => setObjSearch(false)} />}
       {importDbeaver && <ImportDBeaver onClose={() => setImportDbeaver(false)} />}
+      {aiOpen && <AiAssistant connId={activeConnId} onClose={() => setAiOpen(false)} />}
       {promptState && (
         <div className="modal-backdrop" onClick={() => useStore.getState().promptCancel()}>
           <div className="modal prompt-modal" onClick={(e) => e.stopPropagation()}>

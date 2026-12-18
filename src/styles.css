@@ -841,3 +841,19 @@ td.ro-cell { background: var(--surface-2); color: var(--muted); }
 .os-cols { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 0 2px 26px; }
 .os-col { font-size: 12px; background: var(--surface-2); border: 1px solid var(--border-light); border-radius: 3px; padding: 1px 7px; cursor: pointer; }
 .os-col:hover { background: var(--surface-active); border-color: var(--accent); }
+
+/* asisten AI SQL */
+.ai-row { align-items: flex-end; gap: 8px; }
+.ai-provider { flex: 1; }
+.ai-gear { white-space: nowrap; }
+.ai-settings { border: 1px solid var(--border-light); border-radius: 4px; padding: 8px 10px; margin: 6px 0; display: flex; flex-direction: column; gap: 6px; background: var(--surface-2); }
+.ai-settings label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.ai-settings .row.nowrap { flex-direction: row; gap: 6px; align-items: center; }
+.ai-settings input { flex: 1; }
+.ai-nl { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
+.ai-nl textarea { width: 100%; box-sizing: border-box; font-family: inherit; }
+.ai-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.ai-out { border: 1px solid var(--border-light); border-radius: 4px; margin-top: 4px; }
+.ai-out pre { margin: 0; padding: 10px; max-height: 40vh; overflow: auto; white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.ok-inline { color: var(--success); font-size: 12px; }
+.ai-test { align-items: center; gap: 8px; }
