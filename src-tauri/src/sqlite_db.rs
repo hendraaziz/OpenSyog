@@ -156,6 +156,7 @@ impl SqliteConn {
                 }
                 Ok(QueryResult {
                     columns,
+                    columns_meta: vec![],
                     rows: out_rows,
                     rows_affected: 0,
                     duration_ms: start.elapsed().as_millis() as u64,
@@ -165,6 +166,7 @@ impl SqliteConn {
                 let affected = stmt.execute([]).map_err(|e| format!("SQL error: {e}"))?;
                 Ok(QueryResult {
                     columns: vec![],
+                    columns_meta: vec![],
                     rows: vec![],
                     rows_affected: affected as u64,
                     duration_ms: start.elapsed().as_millis() as u64,

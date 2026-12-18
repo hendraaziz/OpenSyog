@@ -1,4 +1,5 @@
-use super::{ColumnInfo, ConnParams, DbObjects, QueryResult, TableSchema};
+use super::{ColumnInfo, ColumnMeta, ConnParams, DbObjects, QueryResult, TableSchema};
+use mysql_async::consts::ColumnFlags;
 use mysql_async::prelude::*;
 use mysql_async::{Conn as MysqlRawConn, OptsBuilder, Row, SslOpts, Value};
 
@@ -39,9 +40,15 @@ fn value_to_json(v: Value) -> serde_json::Value {
     }
 }
 
-fn rows_to_result(columns: Vec<String>, rows: Vec<Vec<serde_json::Value>>, duration_ms: u64) -> QueryResult {
+fn rows_to_result(
+    columns: Vec<String>,
+    columns_meta: Vec<ColumnMeta>,
+    rows: Vec<Vec<serde_json::Value>>,
+    duration_ms: u64,
+) -> QueryResult {
     QueryResult {
         columns,
+        columns_meta,
         rows,
         rows_affected: 0,
         duration_ms,
@@ -115,10 +122,24 @@ impl MysqlConn {
             .await
             .map_err(|e| format!("SQL error: {e}"))?;
 
-        let columns: Vec<String> = qr
-            .columns()
-            .map(|cols| cols.iter().map(|c| c.name_str().to_string()).collect())
-            .unwrap_or_default();
+        let (columns, columns_meta): (Vec<String>, Vec<ColumnMeta>) = match qr.columns() {
+            Some(cols) => {
+                let mut names = Vec::with_capacity(cols.len());
+                let mut meta = Vec::with_capacity(cols.len());
+                for c in cols.iter() {
+                    names.push(c.name_str().to_string());
+                    meta.push(ColumnMeta {
+                        label: c.name_str().to_string(),
+                        table: c.org_table_str().to_string(),
+                        column: c.org_name_str().to_string(),
+                        schema: c.schema_str().to_string(),
+                        pk: c.flags().contains(ColumnFlags::PRI_KEY_FLAG),
+                    });
+                }
+                (names, meta)
+            }
+            None => (Vec::new(), Vec::new()),
+        };
         let is_select = !columns.is_empty();
 
         let mut rows = Vec::new();
@@ -132,10 +153,11 @@ impl MysqlConn {
         qr.drop_result().await.map_err(|e| e.to_string())?;
 
         if is_select {
-            Ok(rows_to_result(columns, rows, start.elapsed().as_millis() as u64))
+            Ok(rows_to_result(columns, columns_meta, rows, start.elapsed().as_millis() as u64))
         } else {
             Ok(QueryResult {
                 columns: vec![],
+                columns_meta: vec![],
                 rows: vec![],
                 rows_affected: affected,
                 duration_ms: start.elapsed().as_millis() as u64,

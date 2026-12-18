@@ -62,6 +62,11 @@ export default function DataGrid(props: Props) {
   const [cellSel, setCellSel] = useState<{ r1: number; c1: number; r2: number; c2: number } | null>(null);
   const [ctx, setCtx] = useState<{ x: number; y: number; r: number; c: number } | null>(null);
   const [cellDetail, setCellDetail] = useState<{ col: string; value: any } | null>(null);
+  // edit hasil query (mode result, Navicat-style)
+  const [editTable, setEditTable] = useState<string>("");
+  const [rEdit, setREdit] = useState<{ r: number; c: number; value: string; isNull: boolean } | null>(null);
+  const [buf, setBuf] = useState<{ row: number; changes: Record<number, string | null> } | null>(null);
+  const [saving, setSaving] = useState(false);
   const draggingRef = useRef(false);
   type PCell = { set: boolean; value: string | null };
   const [pending, setPending] = useState<PCell[][]>([]);
@@ -103,6 +108,19 @@ export default function DataGrid(props: Props) {
     setActivePending(null);
     setPendingEdit(null);
   }, [props.result, tab?.result, props.tableName, props.offset, props.limit]);
+
+  // Reset pilihan tabel edit HANYA saat struktur kolom hasil berubah (query baru),
+  // bukan saat baris diedit/disimpan (yang hanya mengganti referensi rows).
+  useEffect(() => {
+    setEditTable("");
+    setBuf(null);
+    setREdit(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    result?.columns.join("\u0001"),
+    (result?.columns_meta ?? []).map((m) => m.table + "." + m.column).join("\u0001"),
+    tab?.connId,
+  ]);
 
   // deteksi kolom PK utk UPDATE/DELETE
   useEffect(() => {
@@ -482,6 +500,99 @@ export default function DataGrid(props: Props) {
     return items;
   };
 
+  // ===== Edit hasil query (MySQL): metadata kolom -> tabel yang bisa diedit =====
+  const resultMode = props.tableName === undefined;
+  const meta = result?.columns_meta ?? [];
+  const metaOk =
+    resultMode && conn?.dbType === "mysql" && !!result && meta.length > 0 && meta.length === result.columns.length;
+  const editTables = metaOk ? Array.from(new Set(meta.filter((m) => m.table).map((m) => m.table))) : [];
+  const selIdx = meta.map((m, i) => ({ ...m, idx: i }));
+  const tableRealCols = editTable ? selIdx.filter((m) => m.table === editTable && m.column) : [];
+  const pkMetaCols = tableRealCols.filter((m) => m.pk);
+  // self-join / kolom PK muncul lebih dari sekali -> ambigu -> read only
+  const pkDup = pkMetaCols.some(
+    (pk) => selIdx.filter((m) => m.table === editTable && m.column === pk.column).length > 1
+  );
+  const rEditable = metaOk && !!editTable && pkMetaCols.length > 0 && !pkDup;
+  const editableColIdx = new Set(rEditable ? tableRealCols.filter((m) => !m.pk).map((m) => m.idx) : []);
+  const editDb = tableRealCols[0]?.schema || conn?.activeDatabase || "";
+
+  const shownVal = (i: number, j: number, v: any) =>
+    resultMode && buf && buf.row === i && j in buf.changes ? buf.changes[j] : v;
+
+  const writeTabRows = (newRows: any[][]) => {
+    if (!tab) return;
+    useStore.setState((st) => ({
+      queryTabs: st.queryTabs.map((t) =>
+        t.id === tab.id
+          ? {
+              ...t,
+              result: t.result ? { ...t.result, rows: newRows } : t.result,
+              results: t.results?.map((rr, ri) =>
+                ri === (t.activeResult ?? 0) ? { ...rr, rows: newRows } : rr
+              ),
+            }
+          : t
+      ),
+    }));
+  };
+
+  const flushBuf = async (): Promise<boolean> => {
+    if (!buf || !result || !tab) { setBuf(null); return true; }
+    const entries = Object.entries(buf.changes);
+    if (entries.length === 0) { setBuf(null); return true; }
+    const targetRow = viewRows[buf.row];
+    if (!targetRow) { setBuf(null); return true; }
+    const setSql = entries
+      .map(([ci, val]) => `${quote(meta[+ci].column)} = ${val === null ? "NULL" : sqlValue(val)}`)
+      .join(", ");
+    const where = pkMetaCols
+      .map((pk) => `${quote(pk.column)} = ${sqlValue(targetRow[pk.idx])}`)
+      .join(" AND ");
+    const sql = `UPDATE ${quote(editDb)}.${quote(editTable)} SET ${setSql} WHERE ${where}`;
+    setSaving(true);
+    try {
+      await invoke("execute", { id: tab.connId, sql });
+      const newRows = result.rows.map((r) =>
+        r === targetRow ? r.map((v, j) => (j in buf.changes ? buf.changes[j] : v)) : r
+      );
+      writeTabRows(newRows);
+      useStore.setState({ statusMessage: "1 row updated" });
+      setBuf(null);
+      setSaving(false);
+      return true;
+    } catch (e: any) {
+      notify(`Update gagal: ${e}`);
+      setBuf(null); // rollback: buang buffer, tampilan kembali ke nilai asli
+      setSaving(false);
+      return false;
+    }
+  };
+
+  const openREdit = async (i: number, j: number, v: any) => {
+    if (buf && buf.row !== i) {
+      const ok = await flushBuf();
+      if (!ok) return;
+    }
+    setREdit({ r: i, c: j, value: v === null ? "" : String(v), isNull: v === null });
+  };
+  const commitREdit = () => {
+    if (!rEdit) return;
+    const val = rEdit.isNull ? null : rEdit.value;
+    const orig = viewRows[rEdit.r]?.[rEdit.c];
+    const unchanged =
+      (val === null && orig === null) ||
+      (val !== null && orig !== null && String(val) === String(orig));
+    setBuf((prev) => {
+      const base = prev && prev.row === rEdit.r ? { ...prev.changes } : {};
+      if (unchanged) delete base[rEdit.c];
+      else base[rEdit.c] = val;
+      return Object.keys(base).length === 0 ? null : { row: rEdit.r, changes: base };
+    });
+    setREdit(null);
+  };
+  const cancelBuf = () => { setBuf(null); setREdit(null); };
+
   // ===== seleksi sel ala Excel: block, copy (TSV), paste (update) =====
   const inSel = (i: number, j: number) => {
     if (!cellSel) return false;
@@ -718,6 +829,31 @@ export default function DataGrid(props: Props) {
   return (
     <div className="data-grid">
       <div className="grid-toolbar">
+        {resultMode && metaOk && (
+          <span className="edit-table-pick">
+            <span className="muted small">Edit tabel:</span>
+            <select
+              value={editTable}
+              onChange={(e) => { const v = e.target.value; void flushBuf(); setEditTable(v); }}
+            >
+              <option value="">— read only —</option>
+              {editTables.map((t) => (
+                <option key={t} value={t}>{t}</option>
+              ))}
+            </select>
+            {editTable && !rEditable && (
+              <span className="hint-inline" title="Primary key tabel tidak lengkap di hasil, atau self-join">
+                ⚠ tak bisa diedit (PK tak lengkap di hasil)
+              </span>
+            )}
+            {buf && Object.keys(buf.changes).length > 0 && (
+              <>
+                <button className="primary" disabled={saving} onClick={() => flushBuf()}>💾 Simpan baris</button>
+                <button disabled={saving} onClick={cancelBuf}>Batal</button>
+              </>
+            )}
+          </span>
+        )}
         {editable && (
           <>
             <button onClick={addPending} title="Tambah baris baru (temp)">➕ Row</button>
@@ -900,7 +1036,12 @@ export default function DataGrid(props: Props) {
                       key={j}
                       data-r={i}
                       data-c={j}
-                      className={(v === null ? "null " : "") + (inSel(i, j) ? "cell-sel" : "")}
+                      className={
+                        (shownVal(i, j, v) === null ? "null " : "") +
+                        (inSel(i, j) ? "cell-sel " : "") +
+                        (resultMode && buf && buf.row === i && j in buf.changes ? "cell-dirty " : "") +
+                        (resultMode && editTable && rEditable && !editableColIdx.has(j) ? "ro-cell" : "")
+                      }
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -917,13 +1058,11 @@ export default function DataGrid(props: Props) {
                         if (draggingRef.current) setCellSel((cs) => (cs ? { ...cs, r2: i, c2: j } : cs));
                       }}
                       onDoubleClick={() => {
-                        if (!editable) return;
-                        setEdit({
-                          rowIdx: i,
-                          colIdx: j,
-                          value: v === null ? "" : String(v),
-                          isNull: v === null,
-                        });
+                        if (editable) {
+                          setEdit({ rowIdx: i, colIdx: j, value: v === null ? "" : String(v), isNull: v === null });
+                          return;
+                        }
+                        if (resultMode && rEditable && editableColIdx.has(j)) openREdit(i, j, v);
                       }}
                     >
                       {editing ? (
@@ -951,10 +1090,26 @@ export default function DataGrid(props: Props) {
                             ∅
                           </button>
                         </span>
-                      ) : v === null ? (
+                      ) : rEdit && rEdit.r === i && rEdit.c === j ? (
+                        <span className="cell-edit">
+                          <input
+                            autoFocus
+                            value={rEdit.isNull ? "" : rEdit.value}
+                            placeholder={rEdit.isNull ? "NULL" : ""}
+                            onChange={(e) => setREdit({ ...rEdit, value: e.target.value, isNull: false })}
+                            onBlur={commitREdit}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") { e.preventDefault(); commitREdit(); }
+                              if (e.key === "Escape") setREdit(null);
+                              if (e.key === "Tab") { e.preventDefault(); commitREdit(); }
+                            }}
+                          />
+                          <button title="Set NULL" onClick={() => setREdit({ ...rEdit, isNull: !rEdit.isNull })}>∅</button>
+                        </span>
+                      ) : shownVal(i, j, v) === null ? (
                         "NULL"
                       ) : (
-                        String(v)
+                        String(shownVal(i, j, v))
                       )}
                     </td>
                   );

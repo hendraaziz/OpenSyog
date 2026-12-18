@@ -91,6 +91,7 @@ impl PgConn {
         let is_select = !columns.is_empty();
         Ok(QueryResult {
             columns,
+            columns_meta: vec![],
             rows: out_rows,
             rows_affected,
             duration_ms: start.elapsed().as_millis() as u64,

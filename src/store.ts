@@ -4,10 +4,19 @@ import { invoke } from "@tauri-apps/api/core";
 
 export interface QueryResult {
   columns: string[];
+  columns_meta?: ColumnMeta[];
   rows: any[][];
   rows_affected: number;
   duration_ms: number;
   is_select: boolean;
+}
+
+export interface ColumnMeta {
+  label: string;
+  table: string;
+  column: string;
+  schema: string;
+  pk: boolean;
 }
 
 export interface DbObjects {

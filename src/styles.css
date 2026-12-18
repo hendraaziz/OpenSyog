@@ -823,3 +823,9 @@ th[title*="sort"] { cursor: pointer; }
 /* skema warna native (scrollbar, form control) ikut tema */
 :root { color-scheme: light; }
 [data-theme="dark"] { color-scheme: dark; }
+
+/* edit hasil query */
+.edit-table-pick { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; }
+.edit-table-pick .hint-inline { color: var(--warning); font-size: 11px; }
+td.cell-dirty { background: var(--warning-soft); }
+td.ro-cell { background: var(--surface-2); color: var(--muted); }

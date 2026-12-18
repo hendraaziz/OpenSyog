@@ -97,8 +97,24 @@ impl Conn {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ColumnMeta {
+    /// Nama tampil (alias bila ada).
+    pub label: String,
+    /// Tabel asal kolom (kosong bila kolom ekspresi/agregat).
+    pub table: String,
+    /// Nama kolom asli di tabel (bisa beda dari alias).
+    pub column: String,
+    /// Schema/database asal.
+    pub schema: String,
+    /// True bila kolom primary key di tabel asalnya.
+    pub pk: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct QueryResult {
     pub columns: Vec<String>,
+    #[serde(default)]
+    pub columns_meta: Vec<ColumnMeta>,
     pub rows: Vec<Vec<serde_json::Value>>,
     pub rows_affected: u64,
     pub duration_ms: u64,
