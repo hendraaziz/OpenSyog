@@ -167,6 +167,7 @@ export default function MenuBar() {
           label: "Import Koneksi (SQLyog .sycs)…",
           onClick: () => window.dispatchEvent(new CustomEvent("opensyog:import-connections")),
         },
+        { label: "Import Koneksi dari DBeaver…", onClick: () => window.dispatchEvent(new CustomEvent("opensyog:import-dbeaver")) },
         {
           label: "Export Koneksi (.sycs)…",
           onClick: () => window.dispatchEvent(new CustomEvent("opensyog:export-connections")),
