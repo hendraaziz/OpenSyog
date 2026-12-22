@@ -82,18 +82,33 @@ impl MysqlConn {
         Ok(())
     }
 
+    /// Cek apakah error string merupakan error I/O / koneksi putus.
+    fn is_io_error(e: &str) -> bool {
+        let lo = e.to_lowercase();
+        lo.contains("i/o error") || lo.contains("io error")
+            || lo.contains("connection closed") || lo.contains("broken pipe")
+            || lo.contains("connection reset") || lo.contains("unexpected eof")
+    }
+
+    /// Bangun ulang koneksi tanpa bergantung pada hasil ping.
+    /// Setelah reconnect, database default (USE) dipasang ulang.
+    async fn force_reconnect(&mut self) -> Result<(), String> {
+        self.conn = MysqlRawConn::new(self.opts.clone())
+            .await
+            .map_err(|e| format!("MySQL reconnect failed: {e}"))?;
+        if let Some(db) = self.current_db.clone() {
+            let esc = db.replace('`', "``");
+            let _ = self.conn.query_drop(format!("USE `{esc}`")).await;
+        }
+        Ok(())
+    }
+
     /// Pastikan koneksi hidup; bila server sudah menutup (idle / wait_timeout),
     /// bangun ulang koneksi sekali agar query berikutnya tidak kena "broken pipe".
     /// Setelah reconnect, database default (USE) dipasang ulang.
     async fn ensure_alive(&mut self) -> Result<(), String> {
         if self.conn.ping().await.is_err() {
-            self.conn = MysqlRawConn::new(self.opts.clone())
-                .await
-                .map_err(|e| format!("MySQL reconnect failed: {e}"))?;
-            if let Some(db) = self.current_db.clone() {
-                let esc = db.replace('`', "``");
-                let _ = self.conn.query_drop(format!("USE `{esc}`")).await;
-            }
+            self.force_reconnect().await?;
         }
         Ok(())
     }
@@ -108,8 +123,21 @@ impl MysqlConn {
         Ok(r.map(|t| t.0).unwrap_or_default())
     }
 
+    /// Jalankan query SQL; bila gagal dengan I/O error (koneksi putus saat idle),
+    /// reconnect otomatis dan coba sekali lagi.
     pub async fn query(&mut self, sql: &str) -> Result<QueryResult, String> {
         self.ensure_alive().await?;
+        match self.run_query(sql).await {
+            Err(e) if Self::is_io_error(&e) => {
+                // ping mungkin lolos tapi koneksi sudah mati; force reconnect lalu retry
+                self.force_reconnect().await?;
+                self.run_query(sql).await
+            }
+            other => other,
+        }
+    }
+
+    async fn run_query(&mut self, sql: &str) -> Result<QueryResult, String> {
         let start = std::time::Instant::now();
 
         // Jalankan lewat query_iter untuk SEMUA statement, lalu tentukan apakah

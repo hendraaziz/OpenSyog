@@ -339,10 +339,12 @@ export default function DataGrid(props: Props) {
       return lines.join("\n");
     }
     const sep = format === "csv" ? "," : "\t";
+    // NULL → string kosong agar Excel tidak membaca "NULL" sebagai teks
     const esc = (v: any) =>
-      v === null ? "NULL" : /[",\n\t]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+      v === null ? "" : /[",\n\t]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
     const header = includeHeader ? [result.columns.map(esc).join(sep)] : [];
-    return [...header, ...selRows.map((r) => r.map(esc).join(sep))].join("\n");
+    // Gunakan \r\n agar kompatibel Excel di Windows & Mac
+    return [...header, ...selRows.map((r) => r.map(esc).join(sep))].join("\r\n");
   };
 
   const doCopy = (format: CopyFormat, rowsOnly: boolean, includeHeader: boolean) => {
@@ -481,7 +483,7 @@ export default function DataGrid(props: Props) {
     items.push({ label: "Buka panel filter…", onClick: () => setShowFilter(true) });
     items.push({ separator: true, label: "" });
     items.push({ label: "Salin sel", onClick: () => navigator.clipboard.writeText(val === null ? "NULL" : String(val)) });
-    items.push({ label: "Salin baris (TSV)", onClick: () => navigator.clipboard.writeText((viewRows[ctx.r] ?? []).map((x) => (x === null ? "NULL" : String(x))).join("\t")) });
+    items.push({ label: "Salin baris (TSV/Excel)", onClick: () => navigator.clipboard.writeText((viewRows[ctx.r] ?? []).map((x) => (x === null ? "" : String(x))).join("\t")) });
     items.push({ label: "Salin nama kolom", onClick: () => navigator.clipboard.writeText(col) });
     items.push({ separator: true, label: "" });
     items.push({ label: "Detail sel…", onClick: () => setCellDetail({ col, value: val }) });
@@ -962,11 +964,9 @@ export default function DataGrid(props: Props) {
         <table>
           <thead>
             <tr>
-              {editable && (
-                <th className="check-col">
-                  <input type="checkbox" checked={allChecked} onChange={toggleAll} />
-                </th>
-              )}
+              <th className="check-col">
+                <input type="checkbox" checked={allChecked} onChange={toggleAll} title="Pilih semua" />
+              </th>
               {editable && <th className="rownum-col">#</th>}
               {result.columns.map((c) => {
                 const fk = fkFor(c);
@@ -1009,15 +1009,13 @@ export default function DataGrid(props: Props) {
               const i = vStart + wi;
               return (
               <tr key={i} className={selected.has(i) ? "selected" : ""}>
-                {editable && (
-                  <td className="check-col">
-                    <input
-                      type="checkbox"
-                      checked={selected.has(i)}
-                      onChange={() => toggleRow(i)}
-                    />
-                  </td>
-                )}
+                <td className="check-col">
+                  <input
+                    type="checkbox"
+                    checked={selected.has(i)}
+                    onChange={() => toggleRow(i)}
+                  />
+                </td>
                 {editable && (
                   <td className="rownum-col">
                     <span className="rownum">{(props.offset ?? 0) + i + 1}</span>
@@ -1180,7 +1178,7 @@ export default function DataGrid(props: Props) {
               {(["tsv", "csv", "json", "sql", "html", "md", "xlsx"] as CopyFormat[]).map((f) => (
                 <label key={f} className="check">
                   <input type="radio" name="copyfmt" value={f} defaultChecked={f === "tsv"} />
-                  {f === "md" ? "Markdown" : f.toUpperCase()}
+                  {f === "md" ? "Markdown" : f === "tsv" ? "TSV (Excel)" : f.toUpperCase()}
                 </label>
               ))}
             </div>
