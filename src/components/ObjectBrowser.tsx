@@ -261,6 +261,16 @@ export default function ObjectBrowser() {
       const t = tabs[tabs.length - 1];
       if (t) useStore.getState().setQueryText(t.id, sql);
     };
+    // buka tab query baru lalu langsung jalankan
+    const runInNewTab = (sql: string) => {
+      useStore.getState().newQueryTab(connId);
+      const tabs = useStore.getState().queryTabs;
+      const t = tabs[tabs.length - 1];
+      if (t) {
+        useStore.getState().setQueryText(t.id, sql);
+        useStore.getState().runQuery(t.id, sql);
+      }
+    };
 
     const items: MenuItem[] = [
       {
@@ -285,6 +295,37 @@ export default function ObjectBrowser() {
         },
       },
     ];
+
+    const canSelect = objType === "tables" || objType === "views";
+    if (canSelect) {
+      items.push(
+        { separator: true, label: "" },
+        { label: "👁 Lihat 100 teratas", onClick: () => runInNewTab(`SELECT * FROM ${fq} LIMIT 100;`) },
+        { label: "🔢 Hitung baris", onClick: () => runInNewTab(`SELECT COUNT(*) AS jumlah FROM ${fq};`) },
+        {
+          label: "📋 Salin SELECT berkolom",
+          onClick: async () => {
+            let cols: string[] =
+              c?.schema?.find((s) => s.table.toLowerCase() === table.toLowerCase())?.columns.map((x) => x.name) ?? [];
+            if (cols.length === 0) {
+              try {
+                const sc = await import("@tauri-apps/api/core").then(({ invoke }) =>
+                  invoke<any[]>("get_schema", { id: connId, database: db })
+                );
+                cols =
+                  sc?.find((x: any) => x.table.toLowerCase() === table.toLowerCase())?.columns.map((x: any) => x.name) ??
+                  [];
+              } catch {
+                /* skema tak tersedia — fallback * */
+              }
+            }
+            const colList = cols.length ? cols.map((c2) => tq(c2)).join(", ") : "*";
+            navigator.clipboard.writeText(`SELECT ${colList}\nFROM ${fq}\nLIMIT 100;`);
+            useStore.setState({ statusMessage: `SELECT ${table} disalin ke clipboard` });
+          },
+        },
+      );
+    }
 
     if (isTable) {
       items.push(

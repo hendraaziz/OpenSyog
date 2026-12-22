@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { EditorView, keymap } from "@codemirror/view";
+import { EditorView, keymap, highlightActiveLine } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
 import { sql } from "@codemirror/lang-sql";
+import { syntaxHighlighting, HighlightStyle, bracketMatching } from "@codemirror/language";
+import { tags as T } from "@lezer/highlight";
 import { defaultKeymap, history, historyKeymap, toggleComment, selectAll } from "@codemirror/commands";
-import { autocompletion } from "@codemirror/autocomplete";
+import { autocompletion, startCompletion, acceptCompletion } from "@codemirror/autocomplete";
 import { search, searchKeymap } from "@codemirror/search";
-import { useStore, QueryTab } from "../store";
+import { useStore, QueryTab, TableSchema } from "../store";
+import { invoke } from "@tauri-apps/api/core";
 import { setEditorView, getRunSql, getAllSql, replaceAllSql, openSearch } from "../editorBridge";
 import { statementAtCursor } from "../sqlUtil";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -17,6 +20,16 @@ import SchemaDesigner from "./SchemaDesigner";
 const language = new Compartment();
 const theme = new Compartment();
 
+const sqlHighlight = HighlightStyle.define([
+  { tag: T.keyword, color: "var(--cm-keyword)", fontWeight: "600" },
+  { tag: [T.string, T.special(T.string), T.character], color: "var(--cm-string)" },
+  { tag: [T.number, T.bool, T.null], color: "var(--cm-number)" },
+  { tag: [T.comment, T.lineComment, T.blockComment], color: "var(--cm-comment)", fontStyle: "italic" },
+  { tag: [T.function(T.variableName), T.function(T.propertyName)], color: "var(--cm-func)" },
+  { tag: T.typeName, color: "var(--cm-type)" },
+  { tag: T.operator, color: "var(--cm-op)" },
+]);
+
 const SQL_KEYWORDS = [
   "SELECT", "FROM", "WHERE", "INSERT", "UPDATE", "DELETE", "JOIN",
   "LEFT", "RIGHT", "INNER", "OUTER", "GROUP", "ORDER", "BY", "LIMIT", "OFFSET",
@@ -27,18 +40,67 @@ const SQL_KEYWORDS = [
   "REFERENCES", "CONSTRAINT", "CASCADE", "IF", "DESC", "ASC",
 ];
 
-/** Ambil map alias → nama tabel dari teks SQL (FROM/JOIN/UPDATE/INTO x [AS] a). */
-function getAliasMap(text: string): Map<string, string> {
-  const map = new Map<string, string>();
-  const re =
-    /\b(?:FROM|JOIN|UPDATE|INTO)\s+((?:`[^`]+`\s*\.\s*)*(?:`[^`]+`|[\w$]+))(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?/gi;
+const SQL_FUNCTIONS = [
+  "NOW", "CURDATE", "CURTIME", "DATE", "DATE_FORMAT", "DATEDIFF", "DATE_ADD", "DATE_SUB",
+  "YEAR", "MONTH", "DAY", "ROUND", "FLOOR", "CEIL", "ABS", "MOD",
+  "COALESCE", "IFNULL", "NULLIF", "GREATEST", "LEAST",
+  "CONCAT", "CONCAT_WS", "SUBSTRING", "LEFT", "RIGHT", "TRIM", "LTRIM", "RTRIM",
+  "LENGTH", "CHAR_LENGTH", "UPPER", "LOWER", "REPLACE", "LPAD", "RPAD", "REPEAT",
+  "CAST", "CONVERT", "GROUP_CONCAT", "ROW_NUMBER", "RANK", "DENSE_RANK",
+  "JSON_EXTRACT", "UNIX_TIMESTAMP", "FROM_UNIXTIME", "MD5",
+];
+
+type Ref = { db?: string; table: string };
+
+/** Ambil map alias → {db, tabel} dari teks SQL (FROM/JOIN/UPDATE/INTO db.tabel [AS] a).
+ *  Mendukung segmen ber-backtick maupun polos, serta kualifikasi database. */
+function getAliasMap(text: string): Map<string, Ref> {
+  const map = new Map<string, Ref>();
+  const SEG = "(?:`[^`]+`|[\\w$]+)";
+  const IDENT = `${SEG}(?:\\s*\\.\\s*${SEG})*`;
+  const STOP = "ON|USING|WHERE|INNER|LEFT|RIGHT|FULL|CROSS|STRAIGHT_JOIN|JOIN|AND|OR|GROUP|ORDER|HAVING|LIMIT|UNION|SET|VALUES|AS";
+  const re = new RegExp(
+    `\\b(?:FROM|JOIN|UPDATE|INTO)\\s+(${IDENT})(?:\\s+(?:AS\\s+)?(?!(?:${STOP})\\b)([A-Za-z_]\\w*))?`,
+    "gi"
+  );
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
-    const raw = m[1].replace(/`/g, "");
-    const table = raw.split(".").pop() ?? raw;
-    if (m[2]) map.set(m[2].toLowerCase(), table);
+    if (!m[2]) continue;
+    const segs = m[1].replace(/`/g, "").split(".").map((x) => x.trim()).filter(Boolean);
+    const table = segs[segs.length - 1];
+    const db = segs.length >= 2 ? segs[segs.length - 2] : undefined;
+    map.set(m[2].toLowerCase(), { db, table });
   }
   return map;
+}
+
+// Cache skema per (koneksi, database) agar kolom lintas-database bisa di-autocomplete.
+const schemaCache = new Map<string, TableSchema[]>();
+async function getDbSchema(connId: string, db: string): Promise<TableSchema[]> {
+  const key = connId + "::" + db.toLowerCase();
+  const cached = schemaCache.get(key);
+  if (cached) return cached;
+  try {
+    const sc = await invoke<TableSchema[]>("get_schema", { id: connId, database: db });
+    const arr = sc ?? [];
+    if (arr.length) schemaCache.set(key, arr);
+    return arr;
+  } catch {
+    return [];
+  }
+}
+
+type Comp = { label: string; type: string; detail?: string; apply?: string };
+function tableComps(ts: TableSchema): Comp[] {
+  return ts.columns.map((c) => ({
+    label: c.name,
+    type: "property",
+    detail: (c.key === "PRI" ? "🔑 " : "") + (c.data_type || ""),
+  }));
+}
+function colsOf(schema: TableSchema[], table: string): Comp[] {
+  const ts = schema.find((s) => s.table.toLowerCase() === table.toLowerCase());
+  return ts ? tableComps(ts) : [];
 }
 
 export default function SqlEditor() {
@@ -69,12 +131,16 @@ export default function SqlEditor() {
         extensions: [
           language.of(sql()),
           theme.of([]),
+          syntaxHighlighting(sqlHighlight),
+          bracketMatching(),
+          highlightActiveLine(),
           history(),
           search({ top: true }),
           autocompletion({
             icons: false,
+            activateOnTyping: true,
             override: [
-              (ctx) => {
+              async (ctx) => {
                 const before = ctx.state.doc.sliceString(0, ctx.pos);
                 const chainMatch = before.match(/[A-Za-z0-9_$.`"]*$/);
                 const chain = chainMatch ? chainMatch[0] : "";
@@ -106,56 +172,71 @@ export default function SqlEditor() {
                 // ===== hierarkis: ada titik (db. / tabel. / alias. / db.tabel.) =====
                 if (parts.length > 1 || chain.endsWith(".")) {
                   const refs = parts.slice(0, -1).map(strip).filter(Boolean);
-                  let columns: string[] = [];
+                  const activeDb = conn?.activeDatabase ?? null;
+                  const isDb = (r: string) =>
+                    (conn?.databases ?? []).some((d) => d.toLowerCase() === r.toLowerCase());
+                  let columns: Comp[] = [];
                   let tables: string[] = [];
 
                   if (refs.length === 1) {
-                    const r = refs[0].toLowerCase();
-                    if (aliasMap.has(r)) {
-                      const t = aliasMap.get(r)!;
-                      columns = schemaFind(t)?.columns.map((c) => c.name) ?? [];
-                    } else if (
-                      conn?.databases.some((d) => d.toLowerCase() === r) ||
-                      conn?.activeDatabase?.toLowerCase() === r
-                    ) {
+                    const r = refs[0];
+                    const rl = r.toLowerCase();
+                    const al = aliasMap.get(rl);
+                    if (al) {
+                      // alias → kolom tabel yg dirujuk (pakai db-nya bila ada, else db aktif)
+                      const db = al.db ?? activeDb;
+                      if (db) columns = colsOf(await getDbSchema(tab.connId, db), al.table);
+                    } else if (isDb(r) && rl !== activeDb?.toLowerCase()) {
+                      // nama database lain → daftar tabelnya (fetch skema db itu)
+                      tables = (await getDbSchema(tab.connId, r)).map((sc) => sc.table);
+                    } else if (isDb(r) || rl === activeDb?.toLowerCase()) {
                       tables = schemaTables;
                     } else {
-                      const ts = schemaFind(refs[0]);
-                      if (ts) columns = ts.columns.map((c) => c.name);
-                      else tables = schemaTables;
+                      // anggap nama tabel di db aktif → kolomnya
+                      const ts = schemaFind(r);
+                      if (ts) columns = tableComps(ts);
+                      else if (activeDb) columns = colsOf(await getDbSchema(tab.connId, activeDb), r);
                     }
                   } else if (refs.length >= 2) {
-                    const [d, t] = refs;
-                    if (aliasMap.has(d.toLowerCase())) {
-                      const at = aliasMap.get(d.toLowerCase())!;
-                      columns = schemaFind(at)?.columns.map((c) => c.name) ?? [];
+                    const d = refs[refs.length - 2];
+                    const t = refs[refs.length - 1];
+                    const al = aliasMap.get(d.toLowerCase());
+                    if (al) {
+                      const db = al.db ?? activeDb;
+                      if (db) columns = colsOf(await getDbSchema(tab.connId, db), al.table);
+                    } else if (isDb(d)) {
+                      // db.tabel. → kolom tabel di database d
+                      columns = colsOf(await getDbSchema(tab.connId, d), t);
                     } else {
                       const ts = schemaFind(t);
-                      if (ts) columns = ts.columns.map((c) => c.name);
+                      if (ts) columns = tableComps(ts);
                     }
                   }
 
                   const options = [
-                    ...columns.map((c) => mk(c, "property")),
-                    ...tables.map((t) => mk(t, "table", t + ".")),
+                    ...columns,
+                    ...tables.map((t) => mk(t, "table")),
                   ];
                   if (columns.length > 0) options.push(mk("*", "keyword"));
                   if (options.length === 0) return null;
                   return { from, options, validFor: /^[\w`]*$/ };
                 }
 
-                // ===== tanpa titik: keyword + database + tabel + alias =====
+                // ===== tanpa titik: keyword + fungsi + database + tabel + alias =====
                 const options = [
                   ...SQL_KEYWORDS.map((k) => mk(k, "keyword", k + " ")),
-                  ...(conn?.databases ?? []).map((d) => mk(d, "database", d + ".")),
+                  ...SQL_FUNCTIONS.map((f) => mk(f, "function", f + "(")),
+                  ...(conn?.databases ?? []).map((d) => mk(d, "database")),
                   ...schemaTables.map((t) => mk(t, "table")),
-                  ...[...aliasMap.keys()].map((a) => mk(a, "variable", a + ".")),
+                  ...[...aliasMap.keys()].map((a) => mk(a, "variable")),
                 ];
                 return { from, options, validFor: /^[\w`]*$/ };
               },
             ],
           }),
           keymap.of([
+            { key: "Tab", run: acceptCompletion },
+            { key: "Mod-/", run: toggleComment },
             {
               key: "F9",
               run: (view) => {
@@ -182,8 +263,19 @@ export default function SqlEditor() {
             ...historyKeymap,
           ]),
           EditorView.updateListener.of((u) => {
-            if (u.docChanged) {
-              useStore.getState().setQueryText(tab.id, u.state.doc.toString());
+            if (!u.docChanged) return;
+            useStore.getState().setQueryText(tab.id, u.state.doc.toString());
+            // picu autocomplete tepat setelah pengguna mengetik "." (db./tabel./alias.)
+            let typedDot = false;
+            for (const tr of u.transactions) {
+              if (!tr.isUserEvent("input")) continue;
+              tr.changes.iterChanges((_fa, _ta, _fb, _tb, ins) => {
+                if (ins.length && ins.sliceString(ins.length - 1) === ".") typedDot = true;
+              });
+            }
+            if (typedDot) {
+              const v = u.view;
+              setTimeout(() => { if (viewRef.current === v) startCompletion(v); }, 0);
             }
           }),
         ],

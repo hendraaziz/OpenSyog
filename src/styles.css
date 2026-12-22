@@ -146,9 +146,32 @@ button.big { padding: 10px 24px; font-size: 15px; }
   font-size: 12px;
 }
 .tab.active { background: var(--panel); font-weight: 600; }
+/* ==== Warna sintaks SQL editor (CodeMirror) — ikut tema ==== */
+:root {
+  --cm-keyword: #0b63c9;
+  --cm-string:  #0b7a3b;
+  --cm-number:  #a05a00;
+  --cm-comment: #8a8a8a;
+  --cm-func:    #7c3aed;
+  --cm-type:    #0b63c9;
+  --cm-op:      #5a6270;
+}
+[data-theme="dark"] {
+  --cm-keyword: #6ea8ff;
+  --cm-string:  #6ee7a8;
+  --cm-number:  #e0a56a;
+  --cm-comment: #8a93a0;
+  --cm-func:    #c4a0ff;
+  --cm-type:    #6ea8ff;
+  --cm-op:      #9aa4b2;
+}
 .editor-body { flex: 1; overflow: auto; }
 .editor-body .cm-editor { height: 100%; }
 .editor-body .cm-scroller { font-family: Consolas, monospace; }
+.editor-body .cm-activeLine { background: var(--surface-hover); }
+.editor-body .cm-activeLineGutter { background: var(--surface-hover); }
+.history-toolbar { display: flex; gap: 6px; padding: 4px 0 8px; position: sticky; top: 0; background: var(--panel); z-index: 2; }
+.history-search { flex: 1; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--text); font-size: 12px; }
 
 .data-grid {
   flex: 1;

@@ -116,6 +116,7 @@ export function persistSession() {
           connName: nameById.get(t.connId) ?? t.connName ?? null,
         })),
       bottomTab: s.bottomTab,
+      history: s.history.slice(0, 200),
     };
     localStorage.setItem(SESSION_KEY, JSON.stringify(data));
   } catch {
@@ -123,13 +124,17 @@ export function persistSession() {
   }
 }
 
-export function readSession(): { tabs: SessionTab[]; bottomTab: string } | null {
+export function readSession(): { tabs: SessionTab[]; bottomTab: string; history: string[] } | null {
   try {
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
     if (!Array.isArray(data.tabs)) return null;
-    return { tabs: data.tabs, bottomTab: data.bottomTab ?? "query" };
+    return {
+      tabs: data.tabs,
+      bottomTab: data.bottomTab ?? "query",
+      history: Array.isArray(data.history) ? data.history : [],
+    };
   } catch {
     return null;
   }
@@ -142,7 +147,8 @@ export function initSessionPersistence() {
     if (
       s.queryTabs !== prev.queryTabs ||
       s.bottomTab !== prev.bottomTab ||
-      s.connections !== prev.connections
+      s.connections !== prev.connections ||
+      s.history !== prev.history
     ) {
       if (sessionTimer) clearTimeout(sessionTimer);
       sessionTimer = setTimeout(persistSession, 200);
@@ -208,6 +214,7 @@ interface Store {
   setTableLimit: (limit: number) => Promise<void>;
   clearTableData: () => void;
   setBottomTab: (t: "query" | "table" | "history" | "info" | "messages") => void;
+  clearHistory: () => void;
   setStatus: (msg: string) => void;
 
   newQueryTab: (connId: string) => void;
@@ -604,6 +611,7 @@ export const useStore = create<Store>((set, get) => ({
   clearTableData: () => set({ tableData: null, bottomTab: "query" }),
 
   setBottomTab: (t) => set({ bottomTab: t }),
+  clearHistory: () => set({ history: [] }),
 
   setTableFilter: (f) => set({ tableFilter: f }),
 

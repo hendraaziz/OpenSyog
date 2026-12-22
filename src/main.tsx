@@ -8,7 +8,7 @@ initSessionPersistence();
 
 // restore tab query dari sesi sebelumnya (tetap ada walau close paksa)
 const prevSession = readSession();
-if (prevSession && prevSession.tabs.length > 0) {
+if (prevSession && (prevSession.tabs.length > 0 || prevSession.history.length > 0)) {
   const tabCounter = { n: 0 };
   useStore.setState({
     queryTabs: prevSession.tabs.map((t) => ({
@@ -21,6 +21,7 @@ if (prevSession && prevSession.tabs.length > 0) {
       connName: t.connName,
     })) as any,
     activeQueryTabId: null,
+    history: prevSession.history,
     bottomTab: (["query", "table", "history"].includes(prevSession.bottomTab)
       ? prevSession.bottomTab
       : "query") as any,

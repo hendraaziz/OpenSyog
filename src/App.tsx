@@ -28,6 +28,7 @@ export default function App() {
   const [transferMode, setTransferMode] = useState<"import" | "export" | null>(null);
   // modal pemilih koneksi saat app sudah terkoneksi (mirip welcome screen)
   const [connectModal, setConnectModal] = useState(false);
+  const [histFilter, setHistFilter] = useState("");
   const [objSearch, setObjSearch] = useState(false);
   const [importDbeaver, setImportDbeaver] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
@@ -313,21 +314,40 @@ export default function App() {
                 <TableInfo tableData={tableData} />
               ) : bottomTab === "history" ? (
                 <div className="history-panel">
+                  <div className="history-toolbar">
+                    <input
+                      className="history-search"
+                      placeholder="Cari di riwayat…"
+                      value={histFilter}
+                      onChange={(e) => setHistFilter(e.target.value)}
+                    />
+                    {history.length > 0 && (
+                      <button
+                        className="mini"
+                        title="Bersihkan riwayat"
+                        onClick={() => useStore.getState().clearHistory()}
+                      >
+                        Bersihkan
+                      </button>
+                    )}
+                  </div>
                   {history.length === 0 && (
                     <div className="muted">Belum ada query yang dijalankan.</div>
                   )}
-                  {history.map((h, i) => (
-                    <div key={i} className="history-item">
-                      <code>{h.length > 200 ? h.slice(0, 200) + "…" : h}</code>
-                      <button
-                        className="mini"
-                        title="Salin ke clipboard"
-                        onClick={() => navigator.clipboard.writeText(h)}
-                      >
-                        Copy
-                      </button>
-                    </div>
-                  ))}
+                  {history
+                    .filter((h) => h.toLowerCase().includes(histFilter.toLowerCase()))
+                    .map((h, i) => (
+                      <div key={i} className="history-item">
+                        <code>{h.length > 200 ? h.slice(0, 200) + "…" : h}</code>
+                        <button
+                          className="mini"
+                          title="Salin ke clipboard"
+                          onClick={() => navigator.clipboard.writeText(h)}
+                        >
+                          Copy
+                        </button>
+                      </div>
+                    ))}
                 </div>
               ) : bottomTab === "table" && tableData ? (
                 <DataGrid

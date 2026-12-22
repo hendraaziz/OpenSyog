@@ -116,6 +116,7 @@ Download installer dari halaman **[GitHub Releases](../../releases/latest)** —
 - Double-click nama **db / tabel / kolom** di sidebar → langsung tersisip ke editor
 - **Panel Messages** gaya SQLyog — ringkasan *N query dijalankan, X sukses, Y error* lengkap dengan Error Code, pesan, dan total waktu
 - Query history (200 terakhir) dengan tombol Copy
+- **Warna sintaks SQL**, **autocomplete lintas-database** (tipe data + 🔑 PK, Tab/Enter untuk konfirmasi), bracket-match + highlight baris aktif, **riwayat persisten** + pencarian
 
 #### 📊 Data Grid
 - **Edit inline** double-click cell, autosave saat pindah baris
@@ -137,7 +138,7 @@ Download installer dari halaman **[GitHub Releases](../../releases/latest)** —
 
 #### 🖱️ Menu Context (klik kanan)
 - **Database**: Refresh, Create Table, Drop, Copy Name, Set as Active
-- **Tabel**: Open, Structure, Create/Alter Table, Manage Relations, Rename, Duplicate, Truncate, Drop, Copy as SELECT/INSERT, **Backup/Dump SQL**, **Import CSV**, **Copy Table/Database ke host lain**
+- **Tabel**: Open, Structure, Create/Alter Table, Manage Relations, Rename, Duplicate, Truncate, Drop, Copy as SELECT/INSERT, **Backup/Dump SQL**, **Import CSV**, **Copy Table/Database ke host lain**, **Lihat 100 teratas**, **Hitung baris**, **Salin SELECT berkolom**
 - **View / Stored Procedure / Function / Trigger / Event**: Alter, Drop
 
 #### 📦 Copy Database / Tabel (antar host)
@@ -262,6 +263,7 @@ Download installers from the **[GitHub Releases](../../releases/latest)** page �
 - Double-click a **db / table / column** name in the sidebar → inserted straight into the editor
 - **Messages panel** SQLyog-style — summary *N queries executed, X success, Y errors* with Error Code, message, and total time
 - Query history (last 200) with Copy button
+- **SQL syntax highlighting**, **cross-database autocomplete** (data type + 🔑 PK, Tab/Enter to accept), bracket matching + active-line highlight, **persistent history** + search
 
 #### 📊 Data Grid
 - **Inline editing** via double-click, autosave on row change
@@ -283,7 +285,7 @@ Download installers from the **[GitHub Releases](../../releases/latest)** page �
 
 #### 🖱️ Context Menus (right-click)
 - **Database**: Refresh, Create Table, Drop, Copy Name, Set as Active
-- **Table**: Open, Structure, Create/Alter Table, Manage Relations, Rename, Duplicate, Truncate, Drop, Copy as SELECT/INSERT, **Backup/Dump SQL**, **Import CSV**, **Copy Table/Database to another host**
+- **Table**: Open, Structure, Create/Alter Table, Manage Relations, Rename, Duplicate, Truncate, Drop, Copy as SELECT/INSERT, **Backup/Dump SQL**, **Import CSV**, **Copy Table/Database to another host**, **View top 100**, **Count rows**, **Copy SELECT with columns**
 - **View / Stored Procedure / Function / Trigger / Event**: Alter, Drop
 
 #### 📦 Copy Database / Table (across hosts)
