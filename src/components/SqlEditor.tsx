@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { EditorView, keymap, highlightActiveLine } from "@codemirror/view";
+import { EditorView, keymap, highlightActiveLine, lineNumbers, highlightActiveLineGutter } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
 import { sql } from "@codemirror/lang-sql";
 import { syntaxHighlighting, HighlightStyle, bracketMatching } from "@codemirror/language";
@@ -133,6 +133,8 @@ export default function SqlEditor() {
           theme.of([]),
           syntaxHighlighting(sqlHighlight),
           bracketMatching(),
+          lineNumbers(),
+          highlightActiveLineGutter(),
           highlightActiveLine(),
           history(),
           search({ top: true }),
