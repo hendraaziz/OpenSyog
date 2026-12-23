@@ -181,7 +181,7 @@ export default function MenuBar() {
         { label: "Cek update…", onClick: () => window.dispatchEvent(new CustomEvent("opensyog:check-update")) },
         { label: `${localStorage.getItem("opensyog.autoUpdate") === "off" ? "" : "\u2713 "}Cek update otomatis saat buka`, onClick: () => window.dispatchEvent(new CustomEvent("opensyog:toggle-autoupdate")) },
         { sep: true, label: "" },
-        { label: "About OpenSyog", onClick: () => notify("OpenSyog 0.1.6\nMulti-OS MySQL/MariaDB/PostgreSQL/SQLite client", "info") },
+        { label: "About OpenSyog", onClick: () => notify("OpenSyog 0.1.7\nMulti-OS MySQL/MariaDB/PostgreSQL/SQLite client", "info") },
       ],
     },
   ];
