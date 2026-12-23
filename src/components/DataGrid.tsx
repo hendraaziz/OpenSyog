@@ -68,6 +68,8 @@ export default function DataGrid(props: Props) {
   const [buf, setBuf] = useState<{ row: number; changes: Record<number, string | null> } | null>(null);
   const [saving, setSaving] = useState(false);
   const draggingRef = useRef(false);
+  // hasil yang dihasilkan oleh simpan-edit grid ini sendiri (jangan reset sort/filter/seleksi)
+  const selfResultRef = useRef<any>(null);
   type PCell = { set: boolean; value: string | null };
   const [pending, setPending] = useState<PCell[][]>([]);
   const [saveProg, setSaveProg] = useState<{ done: number; total: number } | null>(null);
@@ -83,6 +85,8 @@ export default function DataGrid(props: Props) {
     const el = gridRef.current;
     if (el) {
       setViewH(el.clientHeight || 600);
+      const cur = props.result ?? tab?.result ?? null;
+      if (cur !== null && cur === selfResultRef.current) return;
       el.scrollTop = 0;
       setScrollTop(0);
     }
@@ -98,7 +102,10 @@ export default function DataGrid(props: Props) {
 
   // reset state saat data berganti
   useEffect(() => {
-    setSavedRows(props.result ?? tab?.result ?? null);
+    const cur = props.result ?? tab?.result ?? null;
+    setSavedRows(cur);
+    // perubahan berasal dari simpan edit di grid ini: pertahankan sort/filter/seleksi
+    if (cur !== null && cur === selfResultRef.current) return;
     setSelected(new Set());
     setEdit(null);
     setSort(null);
@@ -179,6 +186,17 @@ export default function DataGrid(props: Props) {
     (edit.isNull !== (saved(edit.rowIdx, edit.colIdx) === null) ||
       (!edit.isNull && edit.value !== String(saved(edit.rowIdx, edit.colIdx) ?? "")));
 
+  // edit.rowIdx = indeks di result.rows (BUKAN indeks tampilan) supaya tetap benar saat di-sort/filter.
+  const neighborRow = (rowIdx: number, dir?: "up" | "down"): number => {
+    if (!result || !dir) return -1;
+    const vi = viewRows.indexOf(result.rows[rowIdx]);
+    if (vi < 0) return -1;
+    const nv = viewRows[vi + (dir === "down" ? 1 : -1)];
+    return nv ? result.rows.indexOf(nv) : -1;
+  };
+  const editAt = (rows: any[][], ri: number, colIdx: number) =>
+    setEdit({ rowIdx: ri, colIdx, value: String(rows[ri][colIdx] ?? ""), isNull: rows[ri][colIdx] === null });
+
   const commitEdit = async (dir?: "up" | "down") => {
     if (!edit || !result) return;
     const { rowIdx, colIdx, value, isNull } = edit;
@@ -191,14 +209,12 @@ export default function DataGrid(props: Props) {
       isNull !== (prevVal === null) || (!isNull && value !== String(prevVal ?? ""));
     if (!changed) {
       setEdit(null);
-      if (dir === "down" && rowIdx + 1 < result.rows.length) {
-        setEdit({ rowIdx: rowIdx + 1, colIdx, value: String(result.rows[rowIdx + 1][colIdx] ?? ""), isNull: result.rows[rowIdx + 1][colIdx] === null });
-      } else if (dir === "up" && rowIdx > 0) {
-        setEdit({ rowIdx: rowIdx - 1, colIdx, value: String(result.rows[rowIdx - 1][colIdx] ?? ""), isNull: result.rows[rowIdx - 1][colIdx] === null });
-      }
+      const ni = neighborRow(rowIdx, dir);
+      if (ni >= 0) editAt(result.rows, ni, colIdx);
       return;
     }
 
+    const ni = neighborRow(rowIdx, dir);
     const where = whereForRow(result.rows[rowIdx]);
     const sql = `UPDATE ${quote(String(props.database))}.${quote(String(props.tableName))} SET ${quote(result.columns[colIdx])} = ${sqlValue(newVal)} WHERE ${where}`;
     try {
@@ -208,24 +224,22 @@ export default function DataGrid(props: Props) {
       const newRows = result.rows.map((r, i) =>
         i === rowIdx ? r.map((v, j) => (j === colIdx ? newVal : v)) : r
       );
+      const newResult = { ...result, rows: newRows };
+      selfResultRef.current = newResult;
       useStore.setState({
         tableData: props.result
-          ? { ...(useStore.getState().tableData ?? ({} as any)), result: { ...result, rows: newRows } }
+          ? { ...(useStore.getState().tableData ?? ({} as any)), result: newResult }
           : null,
         queryTabs: props.result
           ? useStore.getState().queryTabs
           : useStore.getState().queryTabs.map((t) =>
-              t.id === tab?.id ? { ...t, result: { ...result, rows: newRows } } : t
+              t.id === tab?.id ? { ...t, result: newResult } : t
             ),
       });
-      setSavedRows({ ...result, rows: newRows });
+      setSavedRows(newResult);
       setEdit(null);
-      // autosave: pindah baris setelah commit
-      if (dir === "down" && rowIdx + 1 < result.rows.length) {
-        setEdit({ rowIdx: rowIdx + 1, colIdx, value: String(newRows[rowIdx + 1][colIdx] ?? ""), isNull: newRows[rowIdx + 1][colIdx] === null });
-      } else if (dir === "up" && rowIdx > 0) {
-        setEdit({ rowIdx: rowIdx - 1, colIdx, value: String(newRows[rowIdx - 1][colIdx] ?? ""), isNull: newRows[rowIdx - 1][colIdx] === null });
-      }
+      // autosave: pindah baris setelah commit (sesuai urutan tampilan saat ini)
+      if (ni >= 0) editAt(newRows, ni, colIdx);
     } catch (e: any) {
       notify(`Update gagal: ${e}`);
       setEdit(null);
@@ -289,7 +303,7 @@ export default function DataGrid(props: Props) {
     if (!result || !editable) return;
     const row = result.rows[rowIdx];
     const cols = result.columns.map((c) => quote(c)).join(", ");
-    const vals = row.map((v) => (pkColumns.includes(result.columns[row.indexOf(v)]) ? "DEFAULT" : sqlValue(v)));
+    const vals = row.map((v, j) => (pkColumns.includes(result.columns[j]) ? "DEFAULT" : sqlValue(v)));
     const sql = `INSERT INTO ${quote(String(props.database))}.${quote(String(props.tableName))} (${cols}) VALUES (${vals.join(", ")})`;
     try {
       await invoke("execute", { id: props.connId, sql });
@@ -304,8 +318,8 @@ export default function DataGrid(props: Props) {
   const buildContent = (format: CopyFormat, rowsOnly: boolean, includeHeader: boolean) => {
     if (!result) return "";
     const selRows = rowsOnly && selected.size > 0
-      ? result.rows.filter((_, i) => selected.has(i))
-      : result.rows;
+      ? viewRows.filter((r) => selected.has(origIdxOf.get(r) ?? -1))
+      : viewRows;
     if (format === "json") {
       return JSON.stringify(
         selRows.map((r) => Object.fromEntries(result.columns.map((c, i) => [c, r[i]]))),
@@ -358,7 +372,7 @@ export default function DataGrid(props: Props) {
   const doExport = async (format: CopyFormat, rowsOnly: boolean, includeHeader: boolean) => {
     if (format === "xlsx") {
       if (!result) return;
-      const selRows = rowsOnly && selected.size > 0 ? result.rows.filter((_, i) => selected.has(i)) : result.rows;
+      const selRows = rowsOnly && selected.size > 0 ? viewRows.filter((r) => selected.has(origIdxOf.get(r) ?? -1)) : viewRows;
       try {
         // @ts-ignore dependency opsional (jalankan: npm i xlsx)
         const XLSX: any = await import("xlsx");
@@ -406,19 +420,6 @@ export default function DataGrid(props: Props) {
     );
   }
 
-  const allChecked = selected.size > 0 && selected.size === result.rows.length;
-  const toggleAll = () => {
-    setSelected(allChecked ? new Set() : new Set(result.rows.map((_, i) => i)));
-  };
-  const toggleRow = (i: number) => {
-    setSelected((s) => {
-      const n = new Set(s);
-      if (n.has(i)) n.delete(i);
-      else n.add(i);
-      return n;
-    });
-  };
-
   const fkFor = (col: string) =>
     tableSchema?.foreign_keys.find((f) => f.column.toLowerCase() === col.toLowerCase());
 
@@ -463,6 +464,22 @@ export default function DataGrid(props: Props) {
 
   const viewRows = applySort(applyFilters(result.rows));
 
+  // Seleksi checkbox disimpan sebagai indeks ASLI di result.rows (stabil saat sort/filter berubah).
+  const origIdxOf = new Map<any[], number>();
+  result.rows.forEach((r, i) => origIdxOf.set(r, i));
+  const allChecked = viewRows.length > 0 && viewRows.every((r) => selected.has(origIdxOf.get(r) ?? -1));
+  const toggleAll = () => {
+    setSelected(allChecked ? new Set() : new Set(viewRows.map((r) => origIdxOf.get(r) as number)));
+  };
+  const toggleRow = (oi: number) => {
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(oi)) n.delete(oi);
+      else n.add(oi);
+      return n;
+    });
+  };
+
   // window baris yang dirender (dengan buffer atas/bawah)
   const total = viewRows.length;
   const vStart = Math.max(0, Math.floor(scrollTop / ROW_H) - 15);
@@ -489,7 +506,7 @@ export default function DataGrid(props: Props) {
     items.push({ label: "Detail sel…", onClick: () => setCellDetail({ col, value: val }) });
     if (editable) {
       items.push({ separator: true, label: "" });
-      items.push({ label: "Edit sel", onClick: () => setEdit({ rowIdx: ctx.r, colIdx: ctx.c, value: val === null ? "" : String(val), isNull: val === null }) });
+      items.push({ label: "Edit sel", onClick: () => setEdit({ rowIdx: result.rows.indexOf(viewRows[ctx.r]), colIdx: ctx.c, value: val === null ? "" : String(val), isNull: val === null }) });
       items.push({ label: "Duplikat baris", onClick: () => duplicateRow(ctx.r) });
       items.push(
         selected.size > 0
@@ -524,12 +541,14 @@ export default function DataGrid(props: Props) {
 
   const writeTabRows = (newRows: any[][]) => {
     if (!tab) return;
+    const newResult = tab.result ? { ...tab.result, rows: newRows } : tab.result;
+    selfResultRef.current = newResult ?? null;
     useStore.setState((st) => ({
       queryTabs: st.queryTabs.map((t) =>
         t.id === tab.id
           ? {
               ...t,
-              result: t.result ? { ...t.result, rows: newRows } : t.result,
+              result: t.result ? newResult : t.result,
               results: t.results?.map((rr, ri) =>
                 ri === (t.activeResult ?? 0) ? { ...rr, rows: newRows } : rr
               ),
@@ -800,7 +819,7 @@ export default function DataGrid(props: Props) {
     else if (e.key === "Enter") {
       if (editable) {
         const v = viewRows[cellSel.r2]?.[cellSel.c2];
-        setEdit({ rowIdx: cellSel.r2, colIdx: cellSel.c2, value: v == null ? "" : String(v), isNull: v == null });
+        setEdit({ rowIdx: result.rows.indexOf(viewRows[cellSel.r2]), colIdx: cellSel.c2, value: v == null ? "" : String(v), isNull: v == null });
       }
       e.preventDefault();
       return;
@@ -1007,28 +1026,29 @@ export default function DataGrid(props: Props) {
             )}
             {renderedRows.map((row, wi) => {
               const i = vStart + wi;
+              const oi = origIdxOf.get(row) ?? i;
               return (
-              <tr key={i} className={selected.has(i) ? "selected" : ""}>
+              <tr key={i} className={selected.has(oi) ? "selected" : ""}>
                 <td className="check-col">
                   <input
                     type="checkbox"
-                    checked={selected.has(i)}
-                    onChange={() => toggleRow(i)}
+                    checked={selected.has(oi)}
+                    onChange={() => toggleRow(oi)}
                   />
                 </td>
                 {editable && (
                   <td className="rownum-col">
                     <span className="rownum">{(props.offset ?? 0) + i + 1}</span>
-                    <button className="row-del" title="Hapus baris" onClick={() => deleteRows([i])}>
+                    <button className="row-del" title="Hapus baris" onClick={() => deleteRows([oi])}>
                       ✕
                     </button>
-                    <button className="row-dup" title="Duplikat baris" onClick={() => duplicateRow(i)}>
+                    <button className="row-dup" title="Duplikat baris" onClick={() => duplicateRow(oi)}>
                       ⧉
                     </button>
                   </td>
                 )}
                 {row.map((v, j) => {
-                  const editing = edit && edit.rowIdx === i && edit.colIdx === j;
+                  const editing = edit && edit.rowIdx === oi && edit.colIdx === j;
                   return (
                     <td
                       key={j}
@@ -1057,7 +1077,7 @@ export default function DataGrid(props: Props) {
                       }}
                       onDoubleClick={() => {
                         if (editable) {
-                          setEdit({ rowIdx: i, colIdx: j, value: v === null ? "" : String(v), isNull: v === null });
+                          setEdit({ rowIdx: oi, colIdx: j, value: v === null ? "" : String(v), isNull: v === null });
                           return;
                         }
                         if (resultMode && rEditable && editableColIdx.has(j)) openREdit(i, j, v);
