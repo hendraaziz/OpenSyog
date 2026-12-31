@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { useStore } from "../store";
+import { useI18n } from "../i18n";
 
 interface SycsEntry {
   name: string;
@@ -16,6 +17,7 @@ interface SycsEntry {
 
 /** Dialog Import/Export koneksi — kompatibel file .sycs SQLyog, checklist per koneksi. */
 export default function ConnTransfer({ mode, onClose }: { mode: "import" | "export"; onClose: () => void }) {
+  const { L } = useI18n();
   const savedList = useStore((s) => s.savedList);
   const loadSaved = useStore((s) => s.loadSaved);
   const [path, setPath] = useState("");
@@ -28,7 +30,7 @@ export default function ConnTransfer({ mode, onClose }: { mode: "import" | "expo
 
   const pickFile = async () => {
     const sel = await open({
-      filters: [{ name: "Koneksi SQLyog", extensions: ["sycs", "ini"] }],
+      filters: [{ name: L("SQLyog Connections", "Koneksi SQLyog"), extensions: ["sycs", "ini"] }],
     });
     if (!sel || typeof sel !== "string") return;
     setPath(sel);
@@ -60,7 +62,7 @@ export default function ConnTransfer({ mode, onClose }: { mode: "import" | "expo
     try {
       const n = await invoke<number>("sycs_import", { path, indexes: [...checked] });
       await loadSaved();
-      setMsg(`✔ ${n} koneksi berhasil diimport`);
+      setMsg(L(`✔ ${n} connection(s) imported`, `✔ ${n} koneksi berhasil diimport`));
     } catch (e: any) {
       setErr(String(e));
     } finally {
@@ -70,8 +72,8 @@ export default function ConnTransfer({ mode, onClose }: { mode: "import" | "expo
 
   const pickExport = async () => {
     const target = await save({
-      defaultPath: "koneksi_opensyog.sycs",
-      filters: [{ name: "Koneksi SQLyog/OpenSyog", extensions: ["sycs"] }],
+      defaultPath: "opensyog_connections.sycs",
+      filters: [{ name: L("SQLyog/OpenSyog Connections", "Koneksi SQLyog/OpenSyog"), extensions: ["sycs"] }],
     });
     if (!target) return;
     setBusy(true);
@@ -79,7 +81,7 @@ export default function ConnTransfer({ mode, onClose }: { mode: "import" | "expo
     try {
       const ids = savedList.filter((c) => checkedIds.has(c.id)).map((c) => c.id);
       const n = await invoke<number>("sycs_export", { ids, path: target });
-      setMsg(`✔ ${n} koneksi diexport ke ${target}`);
+      setMsg(L(`✔ ${n} connection(s) exported to ${target}`, `✔ ${n} koneksi diexport ke ${target}`));
     } catch (e: any) {
       setErr(String(e));
     } finally {
@@ -100,12 +102,12 @@ export default function ConnTransfer({ mode, onClose }: { mode: "import" | "expo
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal conn-transfer" onClick={(e) => e.stopPropagation()}>
-        <h2>{mode === "import" ? "Import Koneksi dari SQLyog (.sycs)" : "Export Koneksi ke file .sycs"}</h2>
+        <h2>{mode === "import" ? L("Import Connections from SQLyog (.sycs)", "Impor Koneksi dari SQLyog (.sycs)") : L("Export Connections to .sycs File", "Ekspor Koneksi ke File .sycs")}</h2>
 
         {mode === "import" ? (
           <>
             <div className="row">
-              <button className="primary" onClick={pickFile}>Pilih file .sycs…</button>
+              <button className="primary" onClick={pickFile}>{L("Select .sycs file…", "Pilih file .sycs…")}</button>
               <span className="muted ellipsis">{path}</span>
             </div>
             {entries && entries.length > 0 && (
@@ -117,7 +119,7 @@ export default function ConnTransfer({ mode, onClose }: { mode: "import" | "expo
                       checked={checked.size === entries.length}
                       onChange={toggleAll}
                     />
-                    Pilih semua ({entries.length})
+                    {L("Select all", "Pilih semua")} ({entries.length})
                   </label>
                 </div>
                 <div className="ct-list">
@@ -131,7 +133,7 @@ export default function ConnTransfer({ mode, onClose }: { mode: "import" | "expo
                 </div>
               </>
             )}
-            {entries && entries.length === 0 && <div className="muted">Tidak ada koneksi di file ini.</div>}
+            {entries && entries.length === 0 && <div className="muted">{L("No connections found in this file.", "Tidak ada koneksi di file ini.")}</div>}
           </>
         ) : (
           <>
@@ -142,11 +144,11 @@ export default function ConnTransfer({ mode, onClose }: { mode: "import" | "expo
                   checked={allSavedChecked}
                   onChange={() => setCheckedIds(allSavedChecked ? new Set() : new Set(savedList.map((c) => c.id)))}
                 />
-                Pilih semua ({savedList.length})
+                {L("Select all", "Pilih semua")} ({savedList.length})
               </label>
             </div>
             <div className="ct-list">
-              {savedList.length === 0 && <div className="muted">Belum ada koneksi tersimpan.</div>}
+              {savedList.length === 0 && <div className="muted">{L("No saved connections yet.", "Belum ada koneksi tersimpan.")}</div>}
               {savedList.map((c) => (
                 <label key={c.id} className="check ct-item">
                   <input
@@ -166,14 +168,14 @@ export default function ConnTransfer({ mode, onClose }: { mode: "import" | "expo
         {msg && <div className="ok-box">{msg}</div>}
 
         <div className="modal-actions">
-          <button onClick={onClose}>Tutup</button>
+          <button onClick={onClose}>{L("Close", "Tutup")}</button>
           {mode === "import" ? (
             <button className="primary" disabled={busy || checked.size === 0 || !path} onClick={doImport}>
-              {busy ? "Mengimport…" : `Import ${checked.size} koneksi`}
+              {busy ? L("Importing…", "Mengimpor…") : L(`Import ${checked.size} connection(s)`, `Impor ${checked.size} koneksi`)}
             </button>
           ) : (
             <button className="primary" disabled={busy || checkedIds.size === 0} onClick={pickExport}>
-              {busy ? "Mengexport…" : `Export ${checkedIds.size} koneksi…`}
+              {busy ? L("Exporting…", "Mengekspor…") : L(`Export ${checkedIds.size} connection(s)…`, `Ekspor ${checkedIds.size} koneksi…`)}
             </button>
           )}
         </div>

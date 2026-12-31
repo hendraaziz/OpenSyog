@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../store";
 import { getRunSql, insertAtCursor } from "../editorBridge";
+import { useI18n } from "../i18n";
 
 type Provider = "openai" | "claude" | "gemini" | "custom";
 const DEFAULT_MODEL: Record<Provider, string> = {
@@ -34,7 +35,20 @@ function stripFences(t: string) {
   return (m ? m[1] : t).trim();
 }
 
-export default function AiAssistant({ connId, onClose }: { connId: string | null; onClose: () => void }) {
+export default function AiAssistant({
+  connId,
+  onClose,
+  docked = false,
+  onToggleDock,
+  width,
+}: {
+  connId: string | null;
+  onClose: () => void;
+  docked?: boolean;
+  onToggleDock?: () => void;
+  width?: number;
+}) {
+  const { L, lang } = useI18n();
   const conn = useStore((s) => s.connections.find((c) => c.id === connId));
   const [st, setSt] = useState<Settings>(loadSettings);
   const provider = st.provider;
@@ -74,10 +88,10 @@ export default function AiAssistant({ connId, onClose }: { connId: string | null
         req: { provider, model, baseUrl: provider === "custom" ? st.baseUrl : null, system: "Connection test.", prompt: "Reply with exactly: OK" },
       });
       const sample = (r || "").trim().slice(0, 40);
-      setTestMsg(`✔ Valid — provider merespons${sample ? ` ("${sample}")` : ""}`);
+      setTestMsg(L(`✔ Valid — provider responded${sample ? ` ("${sample}")` : ""}`, `✔ Valid — provider merespons${sample ? ` ("${sample}")` : ""}`));
     } catch (e: any) {
       setTestMsg(null);
-      setErr("Tes gagal: " + String(e));
+      setErr(L("Test failed: ", "Tes gagal: ") + String(e));
     } finally {
       setTesting(false);
     }
@@ -112,31 +126,59 @@ export default function AiAssistant({ connId, onClose }: { connId: string | null
 
   const doGenerate = async () => {
     if (!nl.trim()) return;
-    const sys = `Anda asisten SQL ahli untuk ${dia}. Diberikan skema database dan permintaan, hasilkan SATU query ${dia} yang benar. Keluarkan HANYA SQL-nya, tanpa penjelasan, tanpa pembatas kode markdown.`;
-    const r = await call(sys, `Skema:\n${schemaText()}\n\nPermintaan: ${nl.trim()}`);
+    const sys = `You are an expert ${dia} SQL assistant. Given a database schema and a user request, output ONE valid ${dia} query. Return ONLY the SQL without explanation or markdown code fences.`;
+    const r = await call(sys, `Schema:\n${schemaText()}\n\nRequest: ${nl.trim()}`);
     if (r != null) { setOut(stripFences(r)); setOutKind("sql"); }
   };
   const doExplain = async () => {
     const sql = (getRunSql() ?? "").trim();
-    if (!sql) { setErr("Tidak ada statement di editor untuk dijelaskan."); return; }
-    const sys = `Anda asisten SQL ahli untuk ${dia}. Jelaskan SQL berikut langkah demi langkah secara ringkas dalam bahasa Indonesia.`;
+    if (!sql) { setErr(L("No SQL statement in editor to explain.", "Tidak ada statement di editor untuk dijelaskan.")); return; }
+    const sys = lang === "id"
+      ? `Anda asisten SQL ahli untuk ${dia}. Jelaskan SQL berikut langkah demi langkah secara ringkas dalam bahasa Indonesia.`
+      : `You are an expert ${dia} SQL assistant. Explain the following SQL concisely step by step in English.`;
     const r = await call(sys, `SQL:\n${sql}`);
     if (r != null) { setOut(r.trim()); setOutKind("text"); }
   };
   const doFix = async () => {
     const sql = (getRunSql() ?? "").trim();
     const error = useStore.getState().queryError ?? "";
-    if (!sql) { setErr("Tidak ada statement di editor untuk diperbaiki."); return; }
-    const sys = `Anda asisten SQL ahli untuk ${dia}. SQL menghasilkan error. Keluarkan HANYA SQL yang sudah diperbaiki, tanpa penjelasan, tanpa pembatas kode.`;
-    const r = await call(sys, `Skema:\n${schemaText()}\n\nSQL:\n${sql}\n\nError: ${error || "(tidak diketahui — periksa sintaks & nama objek)"}`);
+    if (!sql) { setErr(L("No SQL statement in editor to fix.", "Tidak ada statement di editor untuk diperbaiki.")); return; }
+    const sys = `You are an expert ${dia} SQL assistant. The SQL produced an error. Return ONLY the fixed SQL without explanation or markdown fences.`;
+    const r = await call(sys, `Schema:\n${schemaText()}\n\nSQL:\n${sql}\n\nError: ${error || "(unknown — check syntax & object names)"}`);
     if (r != null) { setOut(stripFences(r)); setOutKind("sql"); }
   };
 
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal wide" onClick={(e) => e.stopPropagation()}>
-        <h2>🤖 Asisten AI SQL {conn ? `— ${dia}` : ""}</h2>
+  const content = (
+    <>
+      <div className="ai-head">
+        <h2>🤖 {L("SQL AI Assistant", "Asisten AI SQL")} {conn ? `— ${dia}` : ""}</h2>
+        <div className="ai-head-acts">
+          {onToggleDock && (
+            <button
+              type="button"
+              className="ai-icon-btn"
+              title={
+                docked
+                  ? L("Detach into floating window", "Copot ke jendela mengambang")
+                  : L("Dock to right sidebar", "Tempel ke sidebar kanan")
+              }
+              onClick={onToggleDock}
+            >
+              {docked ? "⬈" : "⬋"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="ai-icon-btn"
+            title={L("Close", "Tutup")}
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+      </div>
 
+      <div className="ai-body">
         <div className="row ai-row">
           <label className="ai-provider">
             Provider
@@ -146,42 +188,42 @@ export default function AiAssistant({ connId, onClose }: { connId: string | null
               ))}
             </select>
           </label>
-          <button className="ai-gear" title="Pengaturan provider & API key" onClick={() => setShowSettings((v) => !v)}>
-            ⚙ {hasKey || provider === "custom" ? "" : "set API key"}
+          <button className="ai-gear" title={L("Provider & API key settings", "Pengaturan provider & API key")} onClick={() => setShowSettings((v) => !v)}>
+            ⚙ {hasKey || provider === "custom" ? "" : L("set API key", "atur API key")}
           </button>
         </div>
 
         {showSettings && (
           <div className="ai-settings">
-            <label>Model<input value={model} onChange={(e) => setModel(e.target.value)} placeholder={DEFAULT_MODEL[provider] || "nama model"} /></label>
+            <label>Model<input value={model} onChange={(e) => setModel(e.target.value)} placeholder={DEFAULT_MODEL[provider] || L("model name", "nama model")} /></label>
             {provider === "custom" && (
-              <label>Base URL<input value={st.baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://host/v1 (mis. Ollama: http://localhost:11434/v1)" /></label>
+              <label>Base URL<input value={st.baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://host/v1 (e.g. Ollama: http://localhost:11434/v1)" /></label>
             )}
             <label>
-              API key {hasKey && <span className="muted small">(tersimpan)</span>}
+              API key {hasKey && <span className="muted small">({L("saved", "tersimpan")})</span>}
               <span className="row nowrap">
-                <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={hasKey ? "••••• (ganti)" : "tempel API key"} />
-                <button onClick={saveKey} disabled={!apiKey.trim()}>Simpan kunci</button>
+                <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={hasKey ? L("••••• (replace)", "••••• (ganti)") : L("paste API key", "tempel API key")} />
+                <button onClick={saveKey} disabled={!apiKey.trim()}>{L("Save key", "Simpan kunci")}</button>
               </span>
             </label>
-            <p className="hint">Hanya <b>skema</b> (nama tabel/kolom/tipe) yang dikirim ke provider — tidak ada data baris. API key disimpan di OS keyring. Untuk Ollama/lokal, pilih Custom; API key boleh kosong.</p>
+            <p className="hint">{L("Only your database schema (table/column names & types) is sent — never row data. API keys are stored in the OS keyring. For local Ollama, choose Custom; API key can be blank.", "Hanya skema (nama tabel/kolom/tipe) yang dikirim ke provider — tidak ada data baris. API key disimpan di OS keyring. Untuk Ollama/lokal, pilih Custom; API key boleh kosong.")}</p>
             <div className="row nowrap ai-test">
-              <button onClick={testModel} disabled={testing}>{testing ? "Menguji…" : "Tes model & API key"}</button>
+              <button onClick={testModel} disabled={testing}>{testing ? L("Testing…", "Menguji…") : L("Test model & API key", "Tes model & API key")}</button>
               {testMsg && <span className="ok-inline">{testMsg}</span>}
             </div>
           </div>
         )}
 
         <label className="ai-nl">
-          Permintaan (bahasa natural → SQL)
-          <textarea rows={3} value={nl} onChange={(e) => setNl(e.target.value)} placeholder="mis. tampilkan 10 pelanggan dengan total order terbesar bulan ini" />
+          {L("Request (natural language → SQL)", "Permintaan (bahasa natural → SQL)")}
+          <textarea rows={3} value={nl} onChange={(e) => setNl(e.target.value)} placeholder={L("e.g. show top 10 customers by total orders this month", "mis. tampilkan 10 pelanggan dengan total order terbesar bulan ini")} />
         </label>
 
         <div className="ai-actions">
           <button className="primary" disabled={busy || !nl.trim()} onClick={doGenerate}>✨ Generate SQL</button>
-          <button disabled={busy} onClick={doExplain}>🔎 Explain (statement editor)</button>
-          <button disabled={busy} onClick={doFix}>🛠 Fix error (statement editor)</button>
-          {busy && <span className="muted small">memproses…</span>}
+          <button disabled={busy} onClick={doExplain}>🔎 {L("Explain (editor statement)", "Explain (statement editor)")}</button>
+          <button disabled={busy} onClick={doFix}>🛠 {L("Fix error (editor statement)", "Fix error (statement editor)")}</button>
+          {busy && <span className="muted small">{L("processing…", "memproses…")}</span>}
         </div>
 
         {err && <div className="error">{err}</div>}
@@ -190,18 +232,37 @@ export default function AiAssistant({ connId, onClose }: { connId: string | null
           <div className="ai-out">
             <pre>{out}</pre>
             <div className="modal-actions">
-              <button onClick={() => navigator.clipboard.writeText(out)}>Salin</button>
+              <button onClick={() => navigator.clipboard.writeText(out)}>{L("Copy", "Salin")}</button>
               {outKind === "sql" && (
-                <button className="primary" onClick={() => { insertAtCursor(out + "\n"); onClose(); }}>Sisipkan ke editor</button>
+                <button
+                  className="primary"
+                  onClick={() => {
+                    insertAtCursor(out + "\n");
+                    if (!docked) onClose();
+                  }}
+                >
+                  {L("Insert into editor", "Sisipkan ke editor")}
+                </button>
               )}
             </div>
           </div>
         )}
+      </div>
+    </>
+  );
 
-        <div className="modal-actions">
-          <span className="spacer" />
-          <button onClick={onClose}>Tutup</button>
-        </div>
+  if (docked) {
+    return (
+      <aside className="ai-sidebar" style={width ? { width } : undefined}>
+        {content}
+      </aside>
+    );
+  }
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal wide ai-modal-detached" onClick={(e) => e.stopPropagation()}>
+        {content}
       </div>
     </div>
   );

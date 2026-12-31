@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, QueryResult, TableDataView } from "../store";
+import { useI18n } from "../i18n";
 
 /** Tab Info: informasi tabel aktif (engine, rows, ukuran, kolom, relasi). */
 export default function TableInfo({ tableData }: { tableData: TableDataView }) {
+  const { L } = useI18n();
   const conn = useStore((s) => s.connections.find((c) => c.id === tableData.connId));
   const schema = conn?.schema ?? null;
   const tableSchema = schema?.find(
@@ -54,10 +56,10 @@ export default function TableInfo({ tableData }: { tableData: TableDataView }) {
             </tbody>
           </table>
         ) : (
-          <div className="muted">Informasi server tidak tersedia.</div>
+          <div className="muted">{L("Server information unavailable.", "Informasi server tidak tersedia.")}</div>
         )}
 
-        <h3>Columns ({tableSchema?.columns.length ?? "—"})</h3>
+        <h3>{L("Columns", "Kolom")} ({tableSchema?.columns.length ?? "—"})</h3>
         <table className="info-cols">
           <thead>
             <tr>
@@ -67,7 +69,7 @@ export default function TableInfo({ tableData }: { tableData: TableDataView }) {
               <th>Key</th>
               <th>Default</th>
               <th>Comment</th>
-              <th>Relasi</th>
+              <th>{L("Relation", "Relasi")}</th>
             </tr>
           </thead>
           <tbody>
@@ -89,7 +91,7 @@ export default function TableInfo({ tableData }: { tableData: TableDataView }) {
             })}
             {!tableSchema && (
               <tr>
-                <td colSpan={7} className="muted">Pilih database untuk memuat skema.</td>
+                <td colSpan={7} className="muted">{L("Select a database to load schema.", "Pilih database untuk memuat skema.")}</td>
               </tr>
             )}
           </tbody>

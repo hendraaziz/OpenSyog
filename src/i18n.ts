@@ -761,6 +761,7 @@ export function useI18n() {
   const setLang = useI18nStore((s) => s.setLang);
   const needsLanguageSetup = useI18nStore((s) => s.needsLanguageSetup);
   const confirmInitialLang = useI18nStore((s) => s.confirmInitialLang);
-  return { lang, setLang, needsLanguageSetup, confirmInitialLang, t: getT(lang) };
+  const L = (en: string, id: string) => (lang === "id" ? id : en);
+  return { lang, setLang, needsLanguageSetup, confirmInitialLang, t: getT(lang), L };
 }
 

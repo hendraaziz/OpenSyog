@@ -2,11 +2,13 @@ import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, QueryResult } from "../store";
 import { insertAtCursor } from "../editorBridge";
+import { useI18n } from "../i18n";
 
 /** Pencarian objek lintas-database: nama tabel/kolom/view.
  *  MySQL/MariaDB -> semua database di server; PostgreSQL -> database terhubung;
  *  SQLite -> file (sqlite_master + pragma_table_info). Tanpa ubah backend. */
 export default function ObjectSearch({ connId, onClose }: { connId: string; onClose: () => void }) {
+  const { L } = useI18n();
   const conn = useStore((s) => s.connections.find((c) => c.id === connId));
   const [term, setTerm] = useState("");
   const [loading, setLoading] = useState(false);
@@ -104,14 +106,14 @@ export default function ObjectSearch({ connId, onClose }: { connId: string; onCl
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
-        <h2>🔎 Cari objek — {conn?.name}</h2>
+        <h2>🔎 {L("Search Objects", "Cari Objek")} — {conn?.name}</h2>
         <input
           ref={inputRef}
           className="os-input"
           placeholder={
             conn?.dbType === "mysql"
-              ? "nama tabel / kolom / view (semua database)…"
-              : "nama tabel / kolom / view…"
+              ? L("table / column / view name (all databases)…", "nama tabel / kolom / view (semua database)…")
+              : L("table / column / view name…", "nama tabel / kolom / view…")
           }
           value={term}
           onChange={(e) => setTerm(e.target.value)}
@@ -119,17 +121,17 @@ export default function ObjectSearch({ connId, onClose }: { connId: string; onCl
         />
         {err && <div className="error">{err}</div>}
         <div className="os-results">
-          {loading && <div className="muted small">Mencari…</div>}
+          {loading && <div className="muted small">{L("Searching…", "Mencari…")}</div>}
           {!loading && term.trim() && groups.length === 0 && !err && (
-            <div className="muted small">Tidak ada yang cocok.</div>
+            <div className="muted small">{L("No matching objects found.", "Tidak ada yang cocok.")}</div>
           )}
           {groups.map((g) => (
             <div className="os-group" key={g.schema + "." + g.table}>
-              <div className="os-table" onClick={() => openTable(g.schema, g.table)} title="Buka data tabel">
+              <div className="os-table" onClick={() => openTable(g.schema, g.table)} title={L("Open table data", "Buka data tabel")}>
                 <span className="os-ic">{g.type.toUpperCase().includes("VIEW") ? "👁" : "▦"}</span>
                 <b>{g.table}</b>
                 <span className="muted small"> {g.schema}</span>
-                {g.tableMatch && <span className="os-badge">nama cocok</span>}
+                {g.tableMatch && <span className="os-badge">{L("name match", "nama cocok")}</span>}
               </div>
               {g.cols.length > 0 && (
                 <div className="os-cols">
@@ -137,7 +139,7 @@ export default function ObjectSearch({ connId, onClose }: { connId: string; onCl
                     <span
                       key={c}
                       className="os-col"
-                      title="Klik: sisipkan nama kolom ke editor"
+                      title={L("Click to insert column name into editor", "Klik: sisipkan nama kolom ke editor")}
                       onClick={() => insertAtCursor(c + " ")}
                     >
                       {c}
@@ -149,9 +151,9 @@ export default function ObjectSearch({ connId, onClose }: { connId: string; onCl
           ))}
         </div>
         <div className="modal-actions">
-          <span className="muted small">{groups.length > 0 ? `${groups.length} objek ditemukan` : ""}</span>
+          <span className="muted small">{groups.length > 0 ? L(`${groups.length} object(s) found`, `${groups.length} objek ditemukan`) : ""}</span>
           <span className="spacer" />
-          <button onClick={onClose}>Tutup</button>
+          <button onClick={onClose}>{L("Close", "Tutup")}</button>
         </div>
       </div>
     </div>

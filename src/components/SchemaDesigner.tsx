@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore, TableSchema } from "../store";
+import { useI18n } from "../i18n";
 
 interface BoxPos {
   x: number;
@@ -20,6 +21,7 @@ export default function SchemaDesigner({
   database: string;
   onClose: () => void;
 }) {
+  const { L } = useI18n();
   const conn = useStore((s) => s.connections.find((c) => c.id === connId));
   const schema = conn?.schema ?? null;
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -46,7 +48,7 @@ export default function SchemaDesigner({
     });
   }, [schema]);
 
-  if (!schema) return <div className="table-designer"><div className="muted">Memuat schema…</div></div>;
+  if (!schema) return <div className="table-designer"><div className="muted">{L("Loading schema…", "Memuat schema…")}</div></div>;
 
   const find = (t: string): TableSchema | undefined =>
     schema.find((s) => s.table.toLowerCase() === t.toLowerCase());
@@ -105,7 +107,7 @@ export default function SchemaDesigner({
     <div className="table-designer schema-designer">
       <div className="td-toolbar">
         <h2>Schema Designer — {database}</h2>
-        <span className="muted">{conn?.name} · {schema.length} tabel · {lines.length} relasi</span>
+        <span className="muted">{conn?.name} · {schema.length} {L("tables", "tabel")} · {lines.length} {L("relations", "relasi")}</span>
         <span className="spacer" />
         <div className="sd-zoom">
           <button title="Zoom out (-)" onClick={() => zoomTo(zoom - 0.1)}>−</button>
@@ -113,7 +115,7 @@ export default function SchemaDesigner({
           <button title="Zoom in (+)" onClick={() => zoomTo(zoom + 0.1)}>+</button>
           <button title="Reset zoom (Ctrl+0)" onClick={() => { setZoom(1); setPan(null); }}>⤢</button>
         </div>
-        <button onClick={onClose}>Tutup</button>
+        <button onClick={onClose}>{L("Close", "Tutup")}</button>
       </div>
       <div
         className="sd-canvas"
@@ -188,7 +190,7 @@ export default function SchemaDesigner({
           })}
         </div>
         <div className="sd-hint">
-          Drag tabel untuk memindahkan · Drag area kosong untuk pan · 🔑=PK 🔗=FK
+          {L("Drag tables to move · Drag empty area to pan · 🔑=PK 🔗=FK", "Drag tabel untuk memindahkan · Drag area kosong untuk pan · 🔑=PK 🔗=FK")}
         </div>
       </div>
     </div>

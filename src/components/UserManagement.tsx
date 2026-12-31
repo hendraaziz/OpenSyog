@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm as tauriConfirm } from "@tauri-apps/plugin-dialog";
 import { useStore } from "../store";
+import { useI18n } from "../i18n";
 
 interface UserRow {
   name: string;
@@ -11,6 +12,7 @@ interface UserRow {
 
 /** Modal manajemen user (MySQL: mysql.user; PostgreSQL: pg_user). */
 export default function UserManagement({ onClose }: { onClose: () => void }) {
+  const { L } = useI18n();
   const conn = useStore((s) => s.connections.find((c) => c.id === s.activeConnId));
   const [users, setUsers] = useState<UserRow[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -27,7 +29,7 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
   const databases = conn?.databases ?? [];
 
   const sql = async (s: string) => {
-    if (!conn) throw new Error("Tidak ada koneksi aktif");
+    if (!conn) throw new Error(L("No active connection", "Tidak ada koneksi aktif"));
     return invoke("execute", { id: conn.id, sql: s });
   };
 
@@ -49,7 +51,7 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
         }))
       );
     } catch (e: any) {
-      setErr(`Gagal memuat daftar user (butuh hak akses): ${e}`);
+      setErr(L(`Failed to load users (requires privileges): ${e}`, `Gagal memuat daftar user (butuh hak akses): ${e}`));
     }
   };
 
@@ -66,9 +68,9 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
         id: conn!.id,
         sql: isMysql ? `SHOW GRANTS FOR '${u.name}'@'${u.host}'` : `SELECT Has_database_privilege FROM pg_user WHERE usename='${u.name}'`,
       });
-      setGrants(r.rows.map((row: any[]) => row.join(" — ")).join("\n") || "(tidak ada)");
+      setGrants(r.rows.map((row: any[]) => row.join(" — ")).join("\n") || L("(none)", "(tidak ada)"));
     } catch (e: any) {
-      setGrants(`(tidak bisa membaca grants: ${e})`);
+      setGrants(L(`(unable to read grants: ${e})`, `(tidak bisa membaca grants: ${e})`));
     }
   };
 
@@ -87,20 +89,20 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
   };
 
   const createUser = () => {
-    if (!nu.name) return setErr("Nama user wajib diisi");
+    if (!nu.name) return setErr(L("Username is required", "Nama user wajib diisi"));
     const esc = nu.password.replace(/'/g, "''");
     if (isMysql) {
-      run(`CREATE USER '${nu.name.replace(/'/g, "''")}'@'${nu.host}' IDENTIFIED BY '${esc}'`, `✔ User ${nu.name} dibuat`);
+      run(`CREATE USER '${nu.name.replace(/'/g, "''")}'@'${nu.host}' IDENTIFIED BY '${esc}'`, L(`✔ User ${nu.name} created`, `✔ User ${nu.name} dibuat`));
     } else {
-      run(`CREATE USER "${nu.name.replace(/'/g, "''")}" WITH PASSWORD '${esc}'`, `✔ User ${nu.name} dibuat`);
+      run(`CREATE USER "${nu.name.replace(/'/g, "''")}" WITH PASSWORD '${esc}'`, L(`✔ User ${nu.name} created`, `✔ User ${nu.name} dibuat`));
     }
   };
 
   const dropUser = async (u: UserRow) => {
-    if (!(await tauriConfirm(`Hapus user ${u.name}${isMysql ? `@${u.host}` : ""}?`, { title: "Konfirmasi", kind: "warning" }))) return;
+    if (!(await tauriConfirm(L(`Delete user ${u.name}${isMysql ? `@${u.host}` : ""}?`, `Hapus user ${u.name}${isMysql ? `@${u.host}` : ""}?`), { title: L("Confirm", "Konfirmasi"), kind: "warning" }))) return;
     run(
       isMysql ? `DROP USER '${u.name}'@'${u.host}'` : `DROP USER "${u.name}"`,
-      `✔ User ${u.name} dihapus`
+      L(`✔ User ${u.name} deleted`, `✔ User ${u.name} dihapus`)
     );
     setSelected(null);
   };
@@ -112,7 +114,7 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
       isMysql
         ? `GRANT ALL PRIVILEGES ON \`${g}\`.* TO '${selected.name}'@'${selected.host}'`
         : `GRANT ALL PRIVILEGES ON DATABASE "${g}" TO "${selected.name}"`,
-      `✔ ALL PRIVILEGES pada ${grantDb} diberikan ke ${selected.name}`
+      L(`✔ ALL PRIVILEGES on ${grantDb} granted to ${selected.name}`, `✔ ALL PRIVILEGES pada ${grantDb} diberikan ke ${selected.name}`)
     );
     showGrants(selected);
   };
@@ -124,7 +126,7 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
       isMysql
         ? `REVOKE ALL PRIVILEGES ON \`${g}\`.* FROM '${selected.name}'@'${selected.host}'`
         : `REVOKE ALL PRIVILEGES ON DATABASE "${g}" FROM "${selected.name}"`,
-      `✔ Semua privileges pada ${grantDb} dicabut dari ${selected.name}`
+      L(`✔ All privileges on ${grantDb} revoked from ${selected.name}`, `✔ Semua privileges pada ${grantDb} dicabut dari ${selected.name}`)
     );
     showGrants(selected);
   };
@@ -132,9 +134,9 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal wide user-mgmt" onClick={(e) => e.stopPropagation()}>
-        <h2>👥 User Management {conn ? `— ${conn.name}` : ""}</h2>
+        <h2>👥 {L("User Management", "Manajemen User")} {conn ? `— ${conn.name}` : ""}</h2>
         {!conn ? (
-          <div className="muted">Tidak ada koneksi aktif.</div>
+          <div className="muted">{L("No active connection.", "Tidak ada koneksi aktif.")}</div>
         ) : (
           <div className="um-layout">
             <div className="um-users">
@@ -152,7 +154,7 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
                     {u.superuser && <span className="tag">super</span>}
                     <button
                       className="mini danger"
-                      title="Hapus user"
+                      title={L("Delete user", "Hapus user")}
                       onClick={(e) => {
                         e.stopPropagation();
                         dropUser(u);
@@ -162,10 +164,10 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
                     </button>
                   </div>
                 ))}
-                {users.length === 0 && !err && <div className="muted">Tidak ada user / tidak punya akses.</div>}
+                {users.length === 0 && !err && <div className="muted">{L("No users or insufficient privileges.", "Tidak ada user / tidak punya akses.")}</div>}
               </div>
 
-              <h3>Create User</h3>
+              <h3>{L("Create User", "Buat User")}</h3>
               <div className="row">
                 <label className="grow">
                   Username
@@ -187,14 +189,14 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
                 />
               </label>
               <button className="primary" disabled={busy} onClick={createUser}>
-                + Create User
+                + {L("Create User", "Buat User")}
               </button>
             </div>
 
             <div className="um-grants">
               <h3>Grants {selected ? `— ${selected.name}${isMysql ? `@${selected.host}` : ""}` : ""}</h3>
               {!selected ? (
-                <div className="muted">Pilih user di kiri untuk melihat & mengubah privileges.</div>
+                <div className="muted">{L("Select a user on the left to view & manage privileges.", "Pilih user di kiri untuk melihat & mengubah privileges.")}</div>
               ) : (
                 <>
                   <pre className="grants-box">{grants}</pre>
@@ -202,7 +204,7 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
                     <label className="grow">
                       Database
                       <select value={grantDb} onChange={(e) => setGrantDb(e.target.value)}>
-                        <option value="">— pilih database —</option>
+                        <option value="">{L("— select database —", "— pilih database —")}</option>
                         {databases.map((d) => (
                           <option key={d} value={d}>{d}</option>
                         ))}
@@ -218,7 +220,7 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
                     </button>
                   </div>
                   <p className="hint">
-                    Untuk privileges per-tabel / kolom, gunakan SQL di editor:
+                    {L("For per-table / column privileges, run SQL in editor:", "Untuk privileges per-tabel / kolom, gunakan SQL di editor:")}
                     <code> GRANT SELECT ON db.tbl TO user</code>
                   </p>
                 </>
@@ -227,7 +229,7 @@ export default function UserManagement({ onClose }: { onClose: () => void }) {
           </div>
         )}
         <div className="modal-actions">
-          <button onClick={onClose}>Tutup</button>
+          <button onClick={onClose}>{L("Close", "Tutup")}</button>
         </div>
       </div>
     </div>

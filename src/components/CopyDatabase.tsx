@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
 import { listen } from "@tauri-apps/api/event";
+import { useI18n } from "../i18n";
 
 export default function CopyDatabase() {
+  const { L } = useI18n();
   const copyDialog = useStore((s) => s.copyDialog);
   const connections = useStore((s) => s.connections);
   const srcConn = connections.find((c) => c.id === copyDialog?.connId);
@@ -71,7 +73,7 @@ export default function CopyDatabase() {
       useStore.setState({ statusMessage: msg });
       useStore.getState().refreshConn(targetId);
     } catch (e: any) {
-      setSummary(`Gagal: ${e}`);
+      setSummary(L(`Failed: ${e}`, `Gagal: ${e}`));
     } finally {
       un();
       setProgress(null);
@@ -82,8 +84,8 @@ export default function CopyDatabase() {
   return (
     <div className="modal-backdrop" onClick={() => useStore.getState().closeCopyDialog()}>
       <div className="modal copy-db" onClick={(e) => e.stopPropagation()}>
-        <h2>Copy Database / Table</h2>
-        <p className="hint">Salin objek (struktur dan/atau data) ke database lain, pada koneksi yang sama maupun host/koneksi berbeda.</p>
+        <h2>{L("Copy Database / Table", "Salin Database / Tabel")}</h2>
+        <p className="hint">{L("Copy objects (structure and/or data) to another database on the same or different host.", "Salin objek (struktur dan/atau data) ke database lain, pada koneksi yang sama maupun host/koneksi berbeda.")}</p>
         <div className="copy-grid">
           <div className="copy-src">
             <div className="copy-label">Source</div>
@@ -103,7 +105,7 @@ export default function CopyDatabase() {
                     <input type="checkbox" checked={selected.has(t)} onChange={() => toggle(t)} /> {t}
                   </label>
                 ))}
-                {tables.length === 0 && <div className="muted small">Tidak ada tabel di database ini.</div>}
+                {tables.length === 0 && <div className="muted small">{L("No tables in this database.", "Tidak ada tabel di database ini.")}</div>}
               </div>
             </div>
           </div>
@@ -120,26 +122,26 @@ export default function CopyDatabase() {
             <label className="copy-field">
               Database
               <select value={targetDb} onChange={(e) => setTargetDb(e.target.value)}>
-                <option value="" disabled>— pilih database —</option>
+                <option value="" disabled>{L("— select database —", "— pilih database —")}</option>
                 {targetDbs.map((d) => (
                   <option key={d} value={d}>{d}</option>
                 ))}
               </select>
             </label>
             <div className="copy-opts">
-              <label><input type="radio" checked={!structureOnly} onChange={() => setStructureOnly(false)} /> Structure and data</label>
-              <label><input type="radio" checked={structureOnly} onChange={() => setStructureOnly(true)} /> Structure only</label>
+              <label><input type="radio" checked={!structureOnly} onChange={() => setStructureOnly(false)} /> {L("Structure and data", "Struktur dan data")}</label>
+              <label><input type="radio" checked={structureOnly} onChange={() => setStructureOnly(true)} /> {L("Structure only", "Struktur saja")}</label>
             </div>
             <div className="copy-opts">
-              <label><input type="checkbox" checked={dropIfExists} onChange={(e) => setDropIfExists(e.target.checked)} /> Drop if exists in target</label>
+              <label><input type="checkbox" checked={dropIfExists} onChange={(e) => setDropIfExists(e.target.checked)} /> {L("Drop if exists in target", "Hapus (DROP) jika sudah ada di target")}</label>
             </div>
-            {sameTarget && <div className="hint" style={{ color: "#c0392b" }}>Target sama dengan sumber — pilih database atau koneksi lain.</div>}
+            {sameTarget && <div className="hint" style={{ color: "#c0392b" }}>{L("Target is the same as source — choose another database or connection.", "Target sama dengan sumber — pilih database atau koneksi lain.")}</div>}
           </div>
         </div>
         {busy && progress && (
           <div className="copy-progress">
             <div className="copy-progress-txt">
-              Menyalin {progress.index}/{progress.total}: {progress.table} — {progress.rows} baris
+              {L(`Copying ${progress.index}/${progress.total}: ${progress.table} — ${progress.rows} rows`, `Menyalin ${progress.index}/${progress.total}: ${progress.table} — ${progress.rows} baris`)}
             </div>
             <div className="copy-bar">
               <div
@@ -151,9 +153,9 @@ export default function CopyDatabase() {
         )}
         {summary && <pre className="copy-summary">{summary}</pre>}
         <div className="modal-actions">
-          <button onClick={() => useStore.getState().closeCopyDialog()}>Close</button>
+          <button onClick={() => useStore.getState().closeCopyDialog()}>{L("Close", "Tutup")}</button>
           <button className="primary" disabled={busy || selected.size === 0 || !targetDb || sameTarget} onClick={doCopy}>
-            {busy ? "Menyalin…" : `Copy (${selected.size})`}
+            {busy ? L("Copying…", "Menyalin…") : `${L("Copy", "Salin")} (${selected.size})`}
           </button>
         </div>
       </div>

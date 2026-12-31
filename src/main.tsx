@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { useStore, initSessionPersistence, readSession } from "./store";
+import { useI18nStore } from "./i18n";
 import "./styles.css";
 
 initSessionPersistence();
@@ -43,11 +44,12 @@ class ErrorBoundary extends React.Component<
 
   render() {
     if (this.state.error) {
+      const isId = useI18nStore.getState().lang === "id";
       return (
         <div style={{ padding: 24, fontFamily: "monospace", color: "#b00" }}>
-          <h2>Terjadi error di aplikasi</h2>
+          <h2>{isId ? "Terjadi error di aplikasi" : "An application error occurred"}</h2>
           <pre>{String(this.state.error?.stack ?? this.state.error)}</pre>
-          <button onClick={() => location.reload()}>Reload</button>
+          <button onClick={() => location.reload()}>{isId ? "Muat Ulang" : "Reload"}</button>
         </div>
       );
     }

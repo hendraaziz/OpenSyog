@@ -37,13 +37,15 @@ const notify = (m: string, kind: "error" | "warning" | "info" = "error") =>
   void message(m, { title: "OpenSyog", kind });
 
 export default function ObjectBrowser() {
-  const { t } = useI18n();
+  const { t, L } = useI18n();
   const { connections, savedList, activeConnId, tableFilter, setTableFilter, tableData } = useStore();
   const [menu, setMenu] = useState<MenuTarget>(null);
   const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
   const [connectingId, setConnectingId] = useState<string | null>(null);
-  const [moveTarget, setMoveTarget] = useState<SavedConnection | null>(null);
+  const [moveTargets, setMoveTargets] = useState<SavedConnection[] | null>(null);
   const [newColName, setNewColName] = useState("");
+  const [selectedSavedIds, setSelectedSavedIds] = useState<Set<string>>(new Set());
+  const [lastSelectedSavedId, setLastSelectedSavedId] = useState<string | null>(null);
 
   const openSaved = async (sc: SavedConnection) => {
     if (connectingId) return;
@@ -57,16 +59,20 @@ export default function ObjectBrowser() {
     }
   };
 
-  const moveSavedToCollection = (sc: SavedConnection) => {
-    setNewColName(sc.group ?? "");
-    setMoveTarget(sc);
+  const moveSavedToCollection = (targets: SavedConnection[]) => {
+    if (targets.length === 0) return;
+    setNewColName(targets.length === 1 ? targets[0].group ?? "" : "");
+    setMoveTargets(targets);
   };
 
-  const applyMoveCollection = async (sc: SavedConnection, groupName: string | null) => {
+  const applyMoveCollection = async (targets: SavedConnection[], groupName: string | null) => {
     const clean = groupName?.trim() || null;
-    await useStore.getState().saveConn({ ...sc, group: clean });
-    setMoveTarget(null);
+    for (const sc of targets) {
+      await useStore.getState().saveConn({ ...sc, group: clean });
+    }
+    setMoveTargets(null);
     setNewColName("");
+    setSelectedSavedIds(new Set());
   };
 
   const renameCollection = async (oldName: string) => {
@@ -229,14 +235,21 @@ export default function ObjectBrowser() {
       { separator: true, label: "" },
     ];
     if (saved) {
+      const bulkTargets =
+        selectedSavedIds.size > 1 && selectedSavedIds.has(saved.id)
+          ? savedList.filter((s) => selectedSavedIds.has(s.id))
+          : [saved];
       items.push(
         {
-          label: "Edit Connection…",
+          label: L("Edit Connection…", "Edit Koneksi…"),
           onClick: () => window.dispatchEvent(new CustomEvent("opensyog:edit-connection", { detail: saved })),
         },
         {
-          label: "Move to Collection…",
-          onClick: () => void moveSavedToCollection(saved),
+          label:
+            bulkTargets.length > 1
+              ? L(`Move ${bulkTargets.length} connections to Collection…`, `Pindahkan ${bulkTargets.length} koneksi ke Koleksi…`)
+              : L("Move to Collection…", "Pindahkan ke Koleksi…"),
+          onClick: () => moveSavedToCollection(bulkTargets),
         },
         { separator: true, label: "" }
       );
@@ -256,23 +269,30 @@ export default function ObjectBrowser() {
 
   const savedMenu = (target: Extract<MenuTarget, { kind: "saved" }>): MenuItem[] => {
     const { saved } = target;
+    const bulkTargets =
+      selectedSavedIds.size > 1 && selectedSavedIds.has(saved.id)
+        ? savedList.filter((s) => selectedSavedIds.has(s.id))
+        : [saved];
     return [
       {
-        label: "Open Connection",
+        label: L("Open Connection", "Buka Koneksi"),
         onClick: () => void openSaved(saved),
       },
       { separator: true, label: "" },
       {
-        label: "Edit Connection…",
+        label: L("Edit Connection…", "Edit Koneksi…"),
         onClick: () => window.dispatchEvent(new CustomEvent("opensyog:edit-connection", { detail: saved })),
       },
       {
-        label: "Move to Collection…",
-        onClick: () => void moveSavedToCollection(saved),
+        label:
+          bulkTargets.length > 1
+            ? L(`Move ${bulkTargets.length} connections to Collection…`, `Pindahkan ${bulkTargets.length} koneksi ke Koleksi…`)
+            : L("Move to Collection…", "Pindahkan ke Koleksi…"),
+        onClick: () => moveSavedToCollection(bulkTargets),
       },
       { separator: true, label: "" },
       {
-        label: "Delete Connection",
+        label: L("Delete Connection", "Hapus Koneksi"),
         onClick: async () => {
           if (await tauriConfirm(t("confirmDeleteConn", { name: saved.name }))) {
             await useStore.getState().deleteSaved(saved.id);
@@ -677,15 +697,67 @@ export default function ObjectBrowser() {
     return false;
   };
 
+  // Ordered flat list of visible saved connection IDs for Shift+Click range selection
+  const flatVisibleSavedIds: string[] = [
+    ...sortedCollections.flatMap(([, items]) =>
+      items.filter((sc) => savedMatchesFilter(sc, liveBySavedId.get(sc.id))).map((sc) => sc.id)
+    ),
+    ...ungroupedSaved
+      .filter((sc) => savedMatchesFilter(sc, liveBySavedId.get(sc.id)))
+      .map((sc) => sc.id),
+  ];
+
+  const handleSavedSelectClick = (e: React.MouseEvent, savedId: string): boolean => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSelectedSavedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(savedId)) next.delete(savedId);
+        else next.add(savedId);
+        return next;
+      });
+      setLastSelectedSavedId(savedId);
+      return true;
+    }
+    if (e.shiftKey && lastSelectedSavedId) {
+      e.preventDefault();
+      e.stopPropagation();
+      const a = flatVisibleSavedIds.indexOf(lastSelectedSavedId);
+      const b = flatVisibleSavedIds.indexOf(savedId);
+      if (a >= 0 && b >= 0) {
+        const lo = Math.min(a, b);
+        const hi = Math.max(a, b);
+        setSelectedSavedIds((prev) => {
+          const next = new Set(prev);
+          for (let k = lo; k <= hi; k++) next.add(flatVisibleSavedIds[k]);
+          return next;
+        });
+      }
+      setLastSelectedSavedId(savedId);
+      return true;
+    }
+    setLastSelectedSavedId(savedId);
+    if (selectedSavedIds.size > 0) setSelectedSavedIds(new Set());
+    return false;
+  };
+
   const renderLiveServer = (c: LiveConnInfo, saved?: SavedConnection) => {
     const srvKey = `srv:${c.id}`;
     const srvOpen = f ? true : isOpen(srvKey, true);
     return (
       <div key={c.id} className="ob-conn">
         <div
-          className={"ob-node server" + (c.id === activeConnId ? " active" : "")}
+          className={
+            "ob-node server" +
+            (c.id === activeConnId ? " active" : "") +
+            (saved && selectedSavedIds.has(saved.id) ? " conn-selected" : "")
+          }
           style={c.color ? { boxShadow: `inset 3px 0 0 ${c.color}` } : undefined}
-          onClick={() => useStore.getState().setActiveConn(c.id)}
+          onClick={(e) => {
+            if (saved && handleSavedSelectClick(e, saved.id)) return;
+            useStore.getState().setActiveConn(c.id);
+          }}
           onDoubleClick={() => toggle(srvKey, true)}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -901,9 +973,12 @@ export default function ObjectBrowser() {
     return (
       <div key={sc.id} className="ob-conn">
         <div
-          className="ob-node server offline"
+          className={"ob-node server offline" + (selectedSavedIds.has(sc.id) ? " conn-selected" : "")}
           style={sc.color ? { boxShadow: `inset 3px 0 0 ${sc.color}` } : undefined}
-          title={`${sc.host}:${sc.port} — Double-click to connect`}
+          title={`${sc.host}:${sc.port} — ${L("Double-click to connect · Ctrl/Shift+Click to multi-select", "Klik ganda untuk connect · Ctrl/Shift+Klik untuk pilih banyak")}`}
+          onClick={(e) => {
+            handleSavedSelectClick(e, sc.id);
+          }}
           onDoubleClick={() => void openSaved(sc)}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -950,6 +1025,30 @@ export default function ObjectBrowser() {
           </button>
         )}
       </div>
+      {selectedSavedIds.size > 0 && (
+        <div className="ob-bulk-bar">
+          <span className="ob-bulk-count">
+            {L(`${selectedSavedIds.size} selected`, `${selectedSavedIds.size} dipilih`)}
+          </span>
+          <button
+            type="button"
+            className="ob-bulk-btn"
+            onClick={() =>
+              moveSavedToCollection(savedList.filter((s) => selectedSavedIds.has(s.id)))
+            }
+          >
+            {L("Move to Collection…", "Pindah Koleksi…")}
+          </button>
+          <button
+            type="button"
+            className="search-clear"
+            title={L("Clear selection", "Batal pilih")}
+            onClick={() => setSelectedSavedIds(new Set())}
+          >
+            ×
+          </button>
+        </div>
+      )}
       <div className="ob-tree">
         {/* Collections (folders) */}
         {sortedCollections.map(([groupName, items]) => {
@@ -1019,19 +1118,29 @@ export default function ObjectBrowser() {
         />
       )}
 
-      {moveTarget && (
+      {moveTargets && moveTargets.length > 0 && (
         <div className="modal-backdrop">
           <div className="modal cfg-modal">
             <div className="cd-stripe" />
             <div className="cd-header">
               <div className="cd-header-main">
-                <h2>Move to Collection</h2>
-                <p className="cd-subtitle">Choose an existing collection or type a new name for "{moveTarget.name}".</p>
+                <h2>{L("Move to Collection", "Pindahkan ke Koleksi")}</h2>
+                <p className="cd-subtitle">
+                  {moveTargets.length === 1
+                    ? L(
+                        `Choose an existing collection or type a new name for "${moveTargets[0].name}".`,
+                        `Pilih koleksi yang ada atau ketik nama baru untuk "${moveTargets[0].name}".`
+                      )
+                    : L(
+                        `Move ${moveTargets.length} selected connections into a collection.`,
+                        `Pindahkan ${moveTargets.length} koneksi terpilih ke dalam satu koleksi.`
+                      )}
+                </p>
               </div>
               <button
                 type="button"
                 className="cd-close"
-                onClick={() => setMoveTarget(null)}
+                onClick={() => setMoveTargets(null)}
                 aria-label={t("close")}
               >
                 ×
@@ -1040,34 +1149,40 @@ export default function ObjectBrowser() {
             <div className="cfg-body">
               {sortedCollections.length > 0 && (
                 <div className="cfg-section">
-                  <div className="cfg-section-title">Existing Collections</div>
+                  <div className="cfg-section-title">{L("Existing Collections", "Koleksi Tersedia")}</div>
                   <div className="cfg-lang-grid">
                     {sortedCollections.map(([gName, items]) => {
-                      const active = (moveTarget.group ?? "").trim() === gName;
+                      const active =
+                        moveTargets.length === 1 && (moveTargets[0].group ?? "").trim() === gName;
                       return (
                         <button
                           key={gName}
                           type="button"
                           className={"cfg-choice-card" + (active ? " active" : "")}
-                          onClick={() => void applyMoveCollection(moveTarget, gName)}
+                          onClick={() => void applyMoveCollection(moveTargets, gName)}
                         >
                           <FolderIcon size={16} open={active} />
                           <span className="cfg-choice-meta">
                             <span className="cfg-choice-title">{gName}</span>
-                            <span className="cfg-choice-desc">{items.length} connection(s)</span>
+                            <span className="cfg-choice-desc">
+                              {L(`${items.length} connection(s)`, `${items.length} koneksi`)}
+                            </span>
                           </span>
                         </button>
                       );
                     })}
                     <button
                       type="button"
-                      className={"cfg-choice-card" + (!(moveTarget.group ?? "").trim() ? " active" : "")}
-                      onClick={() => void applyMoveCollection(moveTarget, null)}
+                      className={
+                        "cfg-choice-card" +
+                        (moveTargets.length === 1 && !(moveTargets[0].group ?? "").trim() ? " active" : "")
+                      }
+                      onClick={() => void applyMoveCollection(moveTargets, null)}
                     >
                       <span className="cfg-choice-code">—</span>
                       <span className="cfg-choice-meta">
-                        <span className="cfg-choice-title">Ungrouped</span>
-                        <span className="cfg-choice-desc">Show at root level</span>
+                        <span className="cfg-choice-title">{L("Ungrouped", "Tanpa Koleksi")}</span>
+                        <span className="cfg-choice-desc">{L("Show at root level", "Tampilkan di level atas")}</span>
                       </span>
                     </button>
                   </div>
@@ -1075,31 +1190,31 @@ export default function ObjectBrowser() {
               )}
 
               <label className="cd-field">
-                <span className="cd-label">Or create / enter collection name</span>
+                <span className="cd-label">{L("Or create / enter collection name", "Atau buat / ketik nama koleksi baru")}</span>
                 <input
                   type="text"
                   autoFocus
                   value={newColName}
                   onChange={(e) => setNewColName(e.target.value)}
-                  placeholder="e.g. Office, Project, Freelance"
+                  placeholder={L("e.g. Office, Project, Freelance", "mis. Kantor, Project, Freelance")}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      void applyMoveCollection(moveTarget, newColName);
+                      void applyMoveCollection(moveTargets, newColName);
                     }
                   }}
                 />
               </label>
             </div>
             <div className="cd-footer">
-              <button type="button" className="cd-btn-ghost" onClick={() => setMoveTarget(null)}>
+              <button type="button" className="cd-btn-ghost" onClick={() => setMoveTargets(null)}>
                 {t("cancel")}
               </button>
               <div className="cd-footer-right">
                 <button
                   type="button"
                   className="cd-btn-primary"
-                  onClick={() => void applyMoveCollection(moveTarget, newColName)}
+                  onClick={() => void applyMoveCollection(moveTargets, newColName)}
                 >
                   {t("save")}
                 </button>

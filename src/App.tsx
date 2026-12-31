@@ -40,6 +40,16 @@ export default function App() {
   const [objSearch, setObjSearch] = useState(false);
   const [importDbeaver, setImportDbeaver] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [aiDocked, setAiDocked] = useState(true);
+  const [sidebarW, setSidebarW] = useState<number>(() => {
+    const v = Number(localStorage.getItem("opensyog.sidebarW"));
+    return v >= 160 && v <= 560 ? v : 260;
+  });
+  const [aiW, setAiW] = useState<number>(() => {
+    const v = Number(localStorage.getItem("opensyog.aiW"));
+    return v >= 260 && v <= 640 ? v : 360;
+  });
+  const mainRef = useRef<HTMLDivElement>(null);
   const [schemaSyncOpen, setSchemaSyncOpen] = useState(false);
   const [sqlTransfer, setSqlTransfer] = useState<{ mode: SqlTransferMode; connId: string; db?: string | null } | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -97,7 +107,7 @@ export default function App() {
     window.addEventListener("opensyog:object-search", os);
     const idb = () => setImportDbeaver(true);
     window.addEventListener("opensyog:import-dbeaver", idb);
-    const ai = () => setAiOpen(true);
+    const ai = () => setAiOpen((v) => !v);
     window.addEventListener("opensyog:ai-assistant", ai);
     const ss = () => { if (useStore.getState().connections.length > 0) setSchemaSyncOpen(true); };
     window.addEventListener("opensyog:schema-sync", ss);
@@ -186,6 +196,52 @@ export default function App() {
 
   const activeConn = connections.find((c) => c.id === activeConnId) ?? null;
 
+  /** Drag vertical splitter between ObjectBrowser and main content. */
+  const startLeftResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const main = mainRef.current;
+    if (!main) return;
+    const move = (ev: MouseEvent) => {
+      const left = main.getBoundingClientRect().left;
+      const w = Math.min(Math.max(ev.clientX - left, 160), 560);
+      setSidebarW(w);
+      try { localStorage.setItem("opensyog.sidebarW", String(Math.round(w))); } catch { /* ignore */ }
+    };
+    const up = () => {
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", up);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  };
+
+  /** Drag vertical splitter between main content and right AI sidebar. */
+  const startRightResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const main = mainRef.current;
+    if (!main) return;
+    const move = (ev: MouseEvent) => {
+      const right = main.getBoundingClientRect().right;
+      const w = Math.min(Math.max(right - ev.clientX, 260), 640);
+      setAiW(w);
+      try { localStorage.setItem("opensyog.aiW", String(Math.round(w))); } catch { /* ignore */ }
+    };
+    const up = () => {
+      document.removeEventListener("mousemove", move);
+      document.removeEventListener("mouseup", up);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  };
+
   /** Drag splitter between SQL editor and bottom area (datagrid) to resize editor height. */
   const startDrag = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -245,8 +301,21 @@ export default function App() {
       )}
 
       <Toolbar />
-      <div className="main">
+      <div
+        className="main"
+        ref={mainRef}
+        style={{ ["--sidebar-w" as any]: `${sidebarW}px` } as React.CSSProperties}
+      >
         <ObjectBrowser />
+        <div
+          className="splitter-v"
+          onMouseDown={startLeftResize}
+          onDoubleClick={() => {
+            setSidebarW(260);
+            try { localStorage.setItem("opensyog.sidebarW", "260"); } catch { /* ignore */ }
+          }}
+          title="Drag to resize sidebar (double-click to reset)"
+        />
         {connections.length === 0 ? (
           <div className="welcome">
             <h1>OpenSyog</h1>
@@ -425,6 +494,26 @@ export default function App() {
               )}
             </div>
         )}
+        {aiOpen && aiDocked && (
+          <>
+            <div
+              className="splitter-v"
+              onMouseDown={startRightResize}
+              onDoubleClick={() => {
+                setAiW(360);
+                try { localStorage.setItem("opensyog.aiW", "360"); } catch { /* ignore */ }
+              }}
+              title="Drag to resize AI sidebar (double-click to reset)"
+            />
+            <AiAssistant
+              connId={activeConnId}
+              docked
+              width={aiW}
+              onToggleDock={() => setAiDocked(false)}
+              onClose={() => setAiOpen(false)}
+            />
+          </>
+        )}
       </div>
       <div className="statusbar">
         <span>{activeConn?.name ?? t("tbNoActiveConn")}</span>
@@ -538,7 +627,14 @@ export default function App() {
       {copyDialog && <CopyDatabase />}
       {objSearch && activeConnId && <ObjectSearch connId={activeConnId} onClose={() => setObjSearch(false)} />}
       {importDbeaver && <ImportDBeaver onClose={() => setImportDbeaver(false)} />}
-      {aiOpen && <AiAssistant connId={activeConnId} onClose={() => setAiOpen(false)} />}
+      {aiOpen && !aiDocked && (
+        <AiAssistant
+          connId={activeConnId}
+          docked={false}
+          onToggleDock={() => setAiDocked(true)}
+          onClose={() => setAiOpen(false)}
+        />
+      )}
       {schemaSyncOpen && <SchemaSyncDialog onClose={() => setSchemaSyncOpen(false)} />}
       {sqlTransfer && (
         <SqlBackupRestoreDialog

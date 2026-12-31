@@ -16,7 +16,7 @@ const notify = (m: string, kind: "error" | "warning" | "info" = "error") =>
 export default function MenuBar() {
   const [open, setOpen] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
-  const { lang, setLang, t } = useI18n();
+  const { lang, setLang, t, L } = useI18n();
 
   useEffect(() => {
     const close = (e: MouseEvent) => {
@@ -113,7 +113,7 @@ export default function MenuBar() {
         },
         { sep: true, label: "" },
         {
-          label: "Backup Database as SQL Dump…",
+          label: L("Backup Database as SQL Dump…", "Backup Database sebagai SQL Dump…"),
           shortcut: "Ctrl+Alt+E",
           disabled: !activeConn?.activeDatabase,
           onClick: () =>
@@ -125,7 +125,7 @@ export default function MenuBar() {
             ),
         },
         {
-          label: "Import / Execute SQL File…",
+          label: L("Import / Execute SQL File…", "Impor / Jalankan File SQL…"),
           shortcut: "Ctrl+Shift+Q",
           disabled: !activeConn,
           onClick: () =>
@@ -239,13 +239,13 @@ export default function MenuBar() {
           onClick: () => window.dispatchEvent(new CustomEvent("opensyog:user-management")),
         },
         {
-          label: "Schema Synchronization Tool…",
+          label: L("Schema Synchronization Tool…", "Sinkronisasi Skema Database…"),
           shortcut: "Ctrl+Q",
           disabled: !activeConn,
           onClick: () => window.dispatchEvent(new CustomEvent("opensyog:schema-sync")),
         },
         {
-          label: "Import External SQL File…",
+          label: L("Import External SQL File…", "Impor File SQL Eksternal…"),
           shortcut: "Ctrl+Shift+Q",
           disabled: !activeConn,
           onClick: () => window.dispatchEvent(new CustomEvent("opensyog:import-sql")),

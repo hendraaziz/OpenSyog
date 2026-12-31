@@ -2,6 +2,7 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { readTextFile } from "@tauri-apps/plugin-fs";
 import { useStore, SavedConnection } from "../store";
+import { useI18n } from "../i18n";
 
 type Parsed = { name: string; db_type: string; host: string; port: number; database: string | null; user: string };
 
@@ -16,6 +17,7 @@ function mapProvider(p: string): string | null {
 /** Import koneksi dari file data-sources.json DBeaver. Password tidak diimpor
  *  (DBeaver menyimpannya terenkripsi terpisah) — diisi ulang saat connect. */
 export default function ImportDBeaver({ onClose }: { onClose: () => void }) {
+  const { L } = useI18n();
   const loadSaved = useStore((s) => s.loadSaved);
   const [path, setPath] = useState("");
   const [items, setItems] = useState<Parsed[] | null>(null);
@@ -67,7 +69,7 @@ export default function ImportDBeaver({ onClose }: { onClose: () => void }) {
       setChecked(new Set(out.map((_, i) => i)));
     } catch (e: any) {
       setItems(null);
-      setErr("Gagal membaca data-sources.json: " + String(e));
+      setErr(L("Failed to read data-sources.json: ", "Gagal membaca data-sources.json: ") + String(e));
     }
   };
 
@@ -102,7 +104,12 @@ export default function ImportDBeaver({ onClose }: { onClose: () => void }) {
         n++;
       }
       await loadSaved();
-      setMsg(`✔ ${n} koneksi diimport (password diisi ulang saat connect). ${skipped ? skipped + " dilewati (driver tak didukung)." : ""}`);
+      setMsg(
+        L(
+          `✔ ${n} connection(s) imported (enter password when connecting).${skipped ? ` ${skipped} skipped (unsupported driver).` : ""}`,
+          `✔ ${n} koneksi diimport (password diisi ulang saat connect).${skipped ? ` ${skipped} dilewati (driver tak didukung).` : ""}`
+        )
+      );
       setItems(null);
     } catch (e: any) {
       setErr(String(e));
@@ -114,13 +121,15 @@ export default function ImportDBeaver({ onClose }: { onClose: () => void }) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal conn-transfer" onClick={(e) => e.stopPropagation()}>
-        <h2>Import Koneksi dari DBeaver</h2>
+        <h2>{L("Import Connections from DBeaver", "Impor Koneksi dari DBeaver")}</h2>
         <p className="hint">
-          Pilih file <b>data-sources.json</b> dari workspace DBeaver (mis. <code>General/.dbeaver/data-sources.json</code>).
-          Hanya MySQL/MariaDB, PostgreSQL, dan SQLite yang didukung. Password tidak diimpor — isi ulang saat connect, lalu bisa disimpan.
+          {L(
+            "Select data-sources.json from your DBeaver workspace (e.g. General/.dbeaver/data-sources.json). MySQL/MariaDB, PostgreSQL, and SQLite are supported. Passwords are not imported.",
+            "Pilih file data-sources.json dari workspace DBeaver (mis. General/.dbeaver/data-sources.json). Hanya MySQL/MariaDB, PostgreSQL, dan SQLite yang didukung. Password tidak diimpor."
+          )}
         </p>
         <div className="row">
-          <button className="primary" onClick={pick}>Pilih data-sources.json…</button>
+          <button className="primary" onClick={pick}>{L("Select data-sources.json…", "Pilih data-sources.json…")}</button>
           <span className="muted ellipsis">{path}</span>
         </div>
         {items && items.length > 0 && (
@@ -128,9 +137,9 @@ export default function ImportDBeaver({ onClose }: { onClose: () => void }) {
             <div className="row ct-head">
               <label className="check">
                 <input type="checkbox" checked={checked.size === items.length} onChange={toggleAll} />
-                Pilih semua ({items.length})
+                {L("Select all", "Pilih semua")} ({items.length})
               </label>
-              {skipped > 0 && <span className="muted small">{skipped} dilewati (tak didukung)</span>}
+              {skipped > 0 && <span className="muted small">{L(`${skipped} skipped (unsupported)`, `${skipped} dilewati (tak didukung)`)}</span>}
             </div>
             <div className="ct-list">
               {items.map((e, i) => (
@@ -149,14 +158,14 @@ export default function ImportDBeaver({ onClose }: { onClose: () => void }) {
           </>
         )}
         {items && items.length === 0 && (
-          <div className="muted">Tidak ada koneksi yang didukung di file ini.{skipped ? ` (${skipped} dilewati)` : ""}</div>
+          <div className="muted">{L("No supported connections in this file.", "Tidak ada koneksi yang didukung di file ini.")}{skipped ? ` (${skipped} ${L("skipped", "dilewati")})` : ""}</div>
         )}
         {err && <div className="error">{err}</div>}
         {msg && <div className="ok-box">{msg}</div>}
         <div className="modal-actions">
-          <button onClick={onClose}>Tutup</button>
+          <button onClick={onClose}>{L("Close", "Tutup")}</button>
           <button className="primary" disabled={busy || checked.size === 0} onClick={doImport}>
-            {busy ? "Mengimport…" : `Import ${checked.size} koneksi`}
+            {busy ? L("Importing…", "Mengimpor…") : L(`Import ${checked.size} connection(s)`, `Impor ${checked.size} koneksi`)}
           </button>
         </div>
       </div>
