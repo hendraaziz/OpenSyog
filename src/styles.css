@@ -1713,6 +1713,36 @@ tr.selected td {
   background: var(--surface-hover);
 }
 
+.ct-item-disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ct-item-disabled:hover {
+  background: transparent;
+}
+
+.ct-badge {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ct-badge-same {
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border-light);
+}
+
+.ct-badge-diff {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border: 1px solid var(--warning-border);
+}
+
 .ct-name {
   font-weight: 600;
   min-width: 160px;

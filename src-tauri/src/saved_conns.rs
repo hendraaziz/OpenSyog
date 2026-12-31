@@ -37,16 +37,31 @@ pub struct SshParams {
     pub private_key_path: Option<String>,
 }
 
-fn config_file() -> PathBuf {
+/// Nama direktori config & service OS keyring: terpisah antara dev (`tauri dev`)
+/// dan release (`tauri build`) agar development/testing tidak menimpa config produksi.
+#[cfg(debug_assertions)]
+pub const APP_STORAGE_NAME: &str = "OpenSyog-Dev";
+#[cfg(not(debug_assertions))]
+pub const APP_STORAGE_NAME: &str = "OpenSyog";
+
+pub fn config_dir() -> PathBuf {
     let dir = dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("OpenSyog");
+        .join(APP_STORAGE_NAME);
     let _ = fs::create_dir_all(&dir);
-    dir.join("connections.json")
+    dir
+}
+
+fn config_file() -> PathBuf {
+    config_dir().join("connections.json")
 }
 
 fn entry_for(id: &str) -> Result<Entry, String> {
-    Entry::new("OpenSyog", &format!("conn-{id}")).map_err(|e| e.to_string())
+    Entry::new(APP_STORAGE_NAME, &format!("conn-{id}")).map_err(|e| e.to_string())
+}
+
+fn ssh_entry_for(id: &str) -> Result<Entry, String> {
+    Entry::new(APP_STORAGE_NAME, &format!("conn-{id}-ssh")).map_err(|e| e.to_string())
 }
 
 pub fn list() -> Vec<SavedConnection> {
@@ -89,6 +104,9 @@ pub fn delete(id: &str) -> Result<(), String> {
     if let Ok(e) = entry_for(id) {
         let _ = e.delete_credential();
     }
+    if let Ok(e) = ssh_entry_for(id) {
+        let _ = e.delete_credential();
+    }
     Ok(())
 }
 
@@ -102,22 +120,32 @@ pub fn get_password(id: &str) -> Option<String> {
     entry_for(id).ok().and_then(|e| e.get_password().ok())
 }
 
-/// API key penyedia AI (service "OpenSyog", key "ai-<provider>").
+pub fn store_ssh_password(id: &str, password: &str) -> Result<(), String> {
+    ssh_entry_for(id)?
+        .set_password(password)
+        .map_err(|e| e.to_string())
+}
+
+pub fn get_ssh_password(id: &str) -> Option<String> {
+    ssh_entry_for(id).ok().and_then(|e| e.get_password().ok())
+}
+
+/// API key penyedia AI (service APP_STORAGE_NAME, key "ai-<provider>").
 pub fn store_ai_key(provider: &str, key: &str) -> Result<(), String> {
-    Entry::new("OpenSyog", &format!("ai-{provider}"))
+    Entry::new(APP_STORAGE_NAME, &format!("ai-{provider}"))
         .map_err(|e| e.to_string())?
         .set_password(key)
         .map_err(|e| e.to_string())
 }
 
 pub fn get_ai_key(provider: &str) -> Option<String> {
-    Entry::new("OpenSyog", &format!("ai-{provider}"))
+    Entry::new(APP_STORAGE_NAME, &format!("ai-{provider}"))
         .ok()
         .and_then(|e| e.get_password().ok())
 }
 
 pub fn delete_ai_key(provider: &str) -> Result<(), String> {
-    if let Ok(e) = Entry::new("OpenSyog", &format!("ai-{provider}")) {
+    if let Ok(e) = Entry::new(APP_STORAGE_NAME, &format!("ai-{provider}")) {
         let _ = e.delete_credential();
     }
     Ok(())

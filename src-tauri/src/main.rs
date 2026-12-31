@@ -233,9 +233,7 @@ async fn connect_saved(
         if ssh.private_key_path.is_none()
             && ssh.password.as_deref().unwrap_or("").is_empty()
         {
-            ssh.password = keyring::Entry::new("OpenSyog", &format!("conn-{saved_id}-ssh"))
-                .ok()
-                .and_then(|e| e.get_password().ok())
+            ssh.password = saved_conns::get_ssh_password(&saved_id)
                 .filter(|p| !p.is_empty());
         }
         let t = ssh_tunnel::open_tunnel(&ssh, &params.host, params.port).await?;
@@ -444,9 +442,7 @@ fn get_saved_password(id: String) -> Option<String> {
 /// Ambil password SSH tersimpan dari keyring terpisah.
 #[tauri::command]
 fn get_saved_ssh_password(id: String) -> Option<String> {
-    keyring::Entry::new("OpenSyog", &format!("conn-{id}-ssh"))
-        .ok()
-        .and_then(|e| e.get_password().ok())
+    saved_conns::get_ssh_password(&id)
 }
 
 /// Simpan password SSH ke keyring terpisah.
@@ -514,10 +510,7 @@ fn delete_ai_key(provider: String) -> Result<(), String> {
 
 #[tauri::command]
 fn store_ssh_password(id: String, password: String) -> Result<(), String> {
-    keyring::Entry::new("OpenSyog", &format!("conn-{id}-ssh"))
-        .map_err(|e| e.to_string())?
-        .set_password(&password)
-        .map_err(|e| e.to_string())
+    saved_conns::store_ssh_password(&id, &password)
 }
 
 // ===================== import/export koneksi (.sycs SQLyog-compatible) =====================
@@ -549,9 +542,7 @@ fn sycs_import(path: String, indexes: Vec<usize>) -> Result<usize, String> {
             }
             // password SSH juga disimpan ke keyring dengan key terpisah
             if let (Some(s), Some(spw)) = (conn.ssh, ssh_pw) {
-                if let Ok(entry) = keyring::Entry::new("OpenSyog", &format!("conn-{}-ssh", conn.id)) {
-                    let _ = entry.set_password(&spw);
-                }
+                let _ = saved_conns::store_ssh_password(&conn.id, &spw);
                 // simpan kembali ssh tanpa password plaintext? SSH password di keyring terpisah
                 let mut s2 = s;
                 s2.password = None;
@@ -577,10 +568,8 @@ fn sycs_export(ids: Vec<String>, path: String) -> Result<usize, String> {
             // ambil password SSH dari keyring terpisah bila ada
             if let Some(s) = c.ssh.as_mut() {
                 if s.password.is_none() {
-                    if let Ok(entry) = keyring::Entry::new("OpenSyog", &format!("conn-{}-ssh", c.id)) {
-                        if let Ok(p) = entry.get_password() {
-                            s.password = Some(p);
-                        }
+                    if let Some(p) = saved_conns::get_ssh_password(&c.id) {
+                        s.password = Some(p);
                     }
                 }
             }
@@ -760,11 +749,18 @@ fn main() {
     run()
 }
 
-/// Tulis baris log error ke file log lokal (app_data_dir/opensyog.log).
+/// Tulis baris log error ke file log lokal (app_data_dir/opensyog.log di release,
+/// atau config_dir OpenSyog-Dev di mode debug).
 /// Best-effort: gagal menulis tidak boleh menjatuhkan aplikasi.
 #[tauri::command]
 fn log_error(app: tauri::AppHandle, line: String) -> Result<String, String> {
     use std::io::Write;
+    #[cfg(debug_assertions)]
+    let dir = {
+        let _ = &app;
+        saved_conns::config_dir()
+    };
+    #[cfg(not(debug_assertions))]
     let dir = app
         .path()
         .app_data_dir()
@@ -786,6 +782,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            #[cfg(debug_assertions)]
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_title("OpenSyog-Dev - MySQL / PostgreSQL Client");
+            }
+            #[cfg(not(debug_assertions))]
+            let _ = app;
+            Ok(())
+        })
         .manage(AppState {
             connections: Mutex::new(HashMap::new()),
         })

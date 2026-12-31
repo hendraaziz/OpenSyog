@@ -1,10 +1,36 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { readTextFile } from "@tauri-apps/plugin-fs";
 import { useStore, SavedConnection } from "../store";
 import { useI18n } from "../i18n";
 
 type Parsed = { name: string; db_type: string; host: string; port: number; database: string | null; user: string };
+type ImportStatus = "new" | "diff" | "same";
+
+const normText = (v?: string | null) => (v ?? "").trim().toLowerCase();
+
+function isSameDbeaverConn(entry: Parsed, saved: SavedConnection): boolean {
+  if (saved.db_type !== entry.db_type) return false;
+  const eName = normText(entry.name);
+  const sName = normText(saved.name);
+  if (sName !== eName && sName !== `${eName} (imported)`) return false;
+  if (entry.db_type === "sqlite") {
+    return (saved.database ?? "").trim() === (entry.database ?? "").trim();
+  }
+  if (normText(saved.host) !== normText(entry.host)) return false;
+  if (saved.port !== entry.port) return false;
+  if ((saved.user ?? "").trim() !== entry.user.trim()) return false;
+  if ((saved.database ?? "").trim() !== (entry.database ?? "").trim()) return false;
+  if (saved.ssh && saved.ssh.host.trim() !== "") return false;
+  return true;
+}
+
+function getDbeaverStatus(entry: Parsed, savedList: SavedConnection[]): ImportStatus {
+  if (savedList.some((c) => isSameDbeaverConn(entry, c))) return "same";
+  const eName = normText(entry.name);
+  if (savedList.some((c) => normText(c.name) === eName)) return "diff";
+  return "new";
+}
 
 function mapProvider(p: string): string | null {
   const s = p.toLowerCase();
@@ -18,6 +44,7 @@ function mapProvider(p: string): string | null {
  *  (DBeaver menyimpannya terenkripsi terpisah) — diisi ulang saat connect. */
 export default function ImportDBeaver({ onClose }: { onClose: () => void }) {
   const { L } = useI18n();
+  const savedList = useStore((s) => s.savedList);
   const loadSaved = useStore((s) => s.loadSaved);
   const [path, setPath] = useState("");
   const [items, setItems] = useState<Parsed[] | null>(null);
@@ -26,6 +53,36 @@ export default function ImportDBeaver({ onClose }: { onClose: () => void }) {
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void loadSaved();
+  }, [loadSaved]);
+
+  const statuses = useMemo<ImportStatus[]>(
+    () => (items ? items.map((e) => getDbeaverStatus(e, savedList)) : []),
+    [items, savedList]
+  );
+
+  const importableIndexes = useMemo(
+    () => statuses.reduce<number[]>((acc, st, i) => (st !== "same" ? [...acc, i] : acc), []),
+    [statuses]
+  );
+
+  useEffect(() => {
+    if (!items) return;
+    setChecked((prev) => {
+      const next = new Set<number>();
+      for (const i of prev) {
+        if (statuses[i] && statuses[i] !== "same") next.add(i);
+      }
+      return next.size === prev.size ? prev : next;
+    });
+  }, [items, statuses]);
+
+  const effectiveChecked = useMemo(
+    () => [...checked].filter((i) => statuses[i] && statuses[i] !== "same"),
+    [checked, statuses]
+  );
 
   const pick = async () => {
     const sel = await open({ filters: [{ name: "DBeaver data-sources", extensions: ["json"] }] });
@@ -64,28 +121,40 @@ export default function ImportDBeaver({ onClose }: { onClose: () => void }) {
           user: cfg.user || cfg.username || "",
         });
       }
+      const latestSaved = useStore.getState().savedList;
       setItems(out);
       setSkipped(skip);
-      setChecked(new Set(out.map((_, i) => i)));
+      setChecked(
+        new Set(
+          out
+            .map((e, i) => (getDbeaverStatus(e, latestSaved) !== "same" ? i : -1))
+            .filter((i) => i >= 0)
+        )
+      );
     } catch (e: any) {
       setItems(null);
       setErr(L("Failed to read data-sources.json: ", "Gagal membaca data-sources.json: ") + String(e));
     }
   };
 
-  const toggle = (i: number) =>
+  const toggle = (i: number) => {
+    if (statuses[i] === "same") return;
     setChecked((s) => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); return n; });
+  };
+
+  const allImportableChecked =
+    importableIndexes.length > 0 && effectiveChecked.length === importableIndexes.length;
+
   const toggleAll = () =>
-    setChecked((s) => (items && s.size === items.length ? new Set() : new Set(items?.map((_, i) => i))));
+    setChecked(allImportableChecked ? new Set() : new Set(importableIndexes));
 
   const doImport = async () => {
-    if (!items) return;
+    if (!items || effectiveChecked.length === 0) return;
     setBusy(true);
     setErr(null);
     try {
       let n = 0;
-      for (let i = 0; i < items.length; i++) {
-        if (!checked.has(i)) continue;
+      for (const i of effectiveChecked) {
         const it = items[i];
         const conn: SavedConnection = {
           id: crypto.randomUUID(),
@@ -110,7 +179,6 @@ export default function ImportDBeaver({ onClose }: { onClose: () => void }) {
           `✔ ${n} koneksi diimport (password diisi ulang saat connect).${skipped ? ` ${skipped} dilewati (driver tak didukung).` : ""}`
         )
       );
-      setItems(null);
     } catch (e: any) {
       setErr(String(e));
     } finally {
@@ -135,25 +203,48 @@ export default function ImportDBeaver({ onClose }: { onClose: () => void }) {
         {items && items.length > 0 && (
           <>
             <div className="row ct-head">
-              <label className="check">
-                <input type="checkbox" checked={checked.size === items.length} onChange={toggleAll} />
-                {L("Select all", "Pilih semua")} ({items.length})
+              <label className={`check${importableIndexes.length === 0 ? " muted" : ""}`}>
+                <input
+                  type="checkbox"
+                  disabled={importableIndexes.length === 0}
+                  checked={allImportableChecked}
+                  onChange={toggleAll}
+                />
+                {importableIndexes.length === 0
+                  ? L(`All connections already match (${items.length})`, `Semua koneksi sudah sama (${items.length})`)
+                  : importableIndexes.length === items.length
+                    ? `${L("Select all", "Pilih semua")} (${items.length})`
+                    : L(
+                        `Select all new/different (${importableIndexes.length} of ${items.length})`,
+                        `Pilih semua yang berbeda (${importableIndexes.length} dari ${items.length})`
+                      )}
               </label>
               {skipped > 0 && <span className="muted small">{L(`${skipped} skipped (unsupported)`, `${skipped} dilewati (tak didukung)`)}</span>}
             </div>
             <div className="ct-list">
-              {items.map((e, i) => (
-                <label key={i} className="check ct-item">
-                  <input type="checkbox" checked={checked.has(i)} onChange={() => toggle(i)} />
-                  <span className="ct-name">{e.name}</span>
-                  <span className="muted">
-                    {e.db_type}
-                    {e.db_type === "sqlite"
-                      ? ` · ${e.database ?? ""}`
-                      : ` · ${e.user ? e.user + "@" : ""}${e.host}:${e.port}${e.database ? "/" + e.database : ""}`}
-                  </span>
-                </label>
-              ))}
+              {items.map((e, i) => {
+                const st = statuses[i] ?? "new";
+                const isSame = st === "same";
+                return (
+                  <label key={i} className={`check ct-item${isSame ? " ct-item-disabled" : ""}`}>
+                    <input
+                      type="checkbox"
+                      disabled={isSame}
+                      checked={!isSame && checked.has(i)}
+                      onChange={() => toggle(i)}
+                    />
+                    <span className="ct-name">{e.name}</span>
+                    <span className="muted">
+                      {e.db_type}
+                      {e.db_type === "sqlite"
+                        ? ` · ${e.database ?? ""}`
+                        : ` · ${e.user ? e.user + "@" : ""}${e.host}:${e.port}${e.database ? "/" + e.database : ""}`}
+                    </span>
+                    {isSame && <span className="ct-badge ct-badge-same">{L("Already exists", "Sudah ada")}</span>}
+                    {st === "diff" && <span className="ct-badge ct-badge-diff">{L("Different", "Berbeda")}</span>}
+                  </label>
+                );
+              })}
             </div>
           </>
         )}
@@ -164,8 +255,8 @@ export default function ImportDBeaver({ onClose }: { onClose: () => void }) {
         {msg && <div className="ok-box">{msg}</div>}
         <div className="modal-actions">
           <button onClick={onClose}>{L("Close", "Tutup")}</button>
-          <button className="primary" disabled={busy || checked.size === 0} onClick={doImport}>
-            {busy ? L("Importing…", "Mengimpor…") : L(`Import ${checked.size} connection(s)`, `Impor ${checked.size} koneksi`)}
+          <button className="primary" disabled={busy || effectiveChecked.length === 0} onClick={doImport}>
+            {busy ? L("Importing…", "Mengimpor…") : L(`Import ${effectiveChecked.length} connection(s)`, `Impor ${effectiveChecked.length} koneksi`)}
           </button>
         </div>
       </div>

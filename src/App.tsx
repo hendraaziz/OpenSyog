@@ -160,12 +160,14 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key === ",") {
         e.preventDefault();
         setConfigOpen(true);
-      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "q") {
+      } else if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "q") {
+        // Pakai Ctrl saja (bukan Cmd/metaKey) agar tidak bentrok dengan Cmd+Q (Quit) di macOS
         if (useStore.getState().connections.length > 0) {
           e.preventDefault();
           setSchemaSyncOpen(true);
         }
-      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "q") {
+      } else if (e.ctrlKey && !e.metaKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === "q") {
+        // Pakai Ctrl+Shift saja (bukan Cmd+Shift+Q) agar tidak bentrok dengan Log Out di macOS
         const cid = useStore.getState().activeConnId;
         if (cid) {
           e.preventDefault();
@@ -276,7 +278,7 @@ export default function App() {
   return (
     <div className="app">
       <div className="menubar">
-        <span className="brand">OpenSyog</span>
+        <span className="brand">{import.meta.env.DEV ? "OpenSyog-Dev" : "OpenSyog"}</span>
         <MenuBar />
       </div>
 
@@ -318,7 +320,7 @@ export default function App() {
         />
         {connections.length === 0 ? (
           <div className="welcome">
-            <h1>OpenSyog</h1>
+            <h1>{import.meta.env.DEV ? "OpenSyog-Dev" : "OpenSyog"}</h1>
             <p>{t("welcomeSubtitle")}</p>
             <p className="hint">Double-click a saved connection in the left sidebar to connect, or create a new one.</p>
             <button
