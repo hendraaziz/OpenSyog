@@ -1,3 +1,6 @@
+// Prevents additional console window on Windows (both debug and release)
+#![windows_subsystem = "windows"]
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -683,6 +686,41 @@ async fn dump_table(
 }
 
 #[tauri::command]
+async fn dump_database(
+    id: String,
+    database: String,
+    path: String,
+    structure_only: bool,
+    state: State<'_, AppState>,
+) -> Result<transfer::DumpDbSummary, String> {
+    let conn = get_conn(&id, &state).await?;
+    let is_mysql = matches!(conn.lock().await.conn, Conn::Mysql(_));
+    let mut live = conn.lock().await;
+    transfer::dump_database(&mut live.conn, &database, &path, is_mysql, structure_only).await
+}
+
+#[tauri::command]
+async fn execute_sql_file(
+    id: String,
+    database: Option<String>,
+    path: String,
+    continue_on_error: bool,
+    state: State<'_, AppState>,
+) -> Result<transfer::SqlFileSummary, String> {
+    let conn = get_conn(&id, &state).await?;
+    let is_mysql = matches!(conn.lock().await.conn, Conn::Mysql(_));
+    let mut live = conn.lock().await;
+    transfer::execute_sql_file(
+        &mut live.conn,
+        database.as_deref(),
+        &path,
+        is_mysql,
+        continue_on_error,
+    )
+    .await
+}
+
+#[tauri::command]
 async fn import_csv(
     id: String,
     database: String,
@@ -757,6 +795,8 @@ pub fn run() {
             sycs_export,
             copy_tables,
             dump_table,
+            dump_database,
+            execute_sql_file,
             import_csv,
             log_error,
             ai_sql,

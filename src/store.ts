@@ -1,6 +1,7 @@
 import { splitStatements } from "./sqlUtil";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
+import { getT, useI18nStore } from "./i18n";
 
 export interface QueryResult {
   columns: string[];
@@ -40,6 +41,7 @@ export interface SavedConnection {
   save_password: boolean;
   ssh: SshConfig | null;
   color?: string | null;
+  group?: string | null;
 }
 
 export interface SshConfig {
@@ -94,11 +96,26 @@ export interface QueryTab {
   designerTable?: string | null;
 }
 
-/** Tab query tersimpan di sesi (localStorage), dipasangkan ke koneksi lewat nama. */
+/** Tab query tersimpan di sesi (localStorage), dipasangkan ke koneksi lewat savedId / nama. */
 export interface SessionTab {
   title: string;
   text: string;
   connName: string | null;
+  savedId?: string | null;
+  active?: boolean;
+}
+
+export interface SessionOpenConn {
+  savedId: string;
+  activeDatabase: string | null;
+}
+
+export interface SavedSession {
+  tabs: SessionTab[];
+  bottomTab: string;
+  history: string[];
+  openConnections: SessionOpenConn[];
+  activeSavedId: string | null;
 }
 
 const SESSION_KEY = "opensyog-session-v1";
@@ -106,17 +123,30 @@ const SESSION_KEY = "opensyog-session-v1";
 export function persistSession() {
   try {
     const s = useStore.getState();
-    const nameById = new Map(s.connections.map((c) => [c.id, c.name]));
-    const data = {
+    const connById = new Map(s.connections.map((c) => [c.id, c]));
+    const activeConn = s.connections.find((c) => c.id === s.activeConnId) ?? null;
+    const data: SavedSession = {
       tabs: s.queryTabs
         .filter((t) => (t.kind ?? "query") === "query")
-        .map((t) => ({
-          title: t.title,
-          text: t.text,
-          connName: nameById.get(t.connId) ?? t.connName ?? null,
-        })),
+        .map((t) => {
+          const c = connById.get(t.connId);
+          return {
+            title: t.title,
+            text: t.text,
+            connName: c?.name ?? t.connName ?? null,
+            savedId: c?.savedId ?? (t as any).savedId ?? null,
+            active: t.id === s.activeQueryTabId,
+          };
+        }),
       bottomTab: s.bottomTab,
       history: s.history.slice(0, 200),
+      openConnections: s.connections
+        .filter((c) => Boolean(c.savedId))
+        .map((c) => ({
+          savedId: c.savedId!,
+          activeDatabase: c.activeDatabase ?? null,
+        })),
+      activeSavedId: activeConn?.savedId ?? null,
     };
     localStorage.setItem(SESSION_KEY, JSON.stringify(data));
   } catch {
@@ -124,7 +154,7 @@ export function persistSession() {
   }
 }
 
-export function readSession(): { tabs: SessionTab[]; bottomTab: string; history: string[] } | null {
+export function readSession(): SavedSession | null {
   try {
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
@@ -134,18 +164,24 @@ export function readSession(): { tabs: SessionTab[]; bottomTab: string; history:
       tabs: data.tabs,
       bottomTab: data.bottomTab ?? "query",
       history: Array.isArray(data.history) ? data.history : [],
+      openConnections: Array.isArray(data.openConnections) ? data.openConnections : [],
+      activeSavedId: typeof data.activeSavedId === "string" ? data.activeSavedId : null,
     };
   } catch {
     return null;
   }
 }
 
-/** Debounced persist — dipasang sekali di main.tsx. */
+/** Debounced persist + flush on window close — dipasang sekali di main.tsx. */
 let sessionTimer: ReturnType<typeof setTimeout> | null = null;
+let sessionRestoring = false;
 export function initSessionPersistence() {
   useStore.subscribe((s, prev) => {
+    if (sessionRestoring) return;
     if (
       s.queryTabs !== prev.queryTabs ||
+      s.activeQueryTabId !== prev.activeQueryTabId ||
+      s.activeConnId !== prev.activeConnId ||
       s.bottomTab !== prev.bottomTab ||
       s.connections !== prev.connections ||
       s.history !== prev.history
@@ -153,6 +189,9 @@ export function initSessionPersistence() {
       if (sessionTimer) clearTimeout(sessionTimer);
       sessionTimer = setTimeout(persistSession, 200);
     }
+  });
+  window.addEventListener("beforeunload", () => {
+    if (!sessionRestoring) persistSession();
   });
 }
 
@@ -201,6 +240,7 @@ interface Store {
   errorLog: string[];
 
   loadSaved: () => Promise<void>;
+  restoreSessionConnections: () => Promise<void>;
   connectAdhoc: (params: any, name: string) => Promise<void>;
   connectSaved: (savedId: string) => Promise<void>;
   closeConn: (connId: string) => Promise<void>;
@@ -270,7 +310,15 @@ function saveSnippets(list: Snippet[]) {
   }
 }
 
-let tabCounter = 0;
+function nextQueryTitle(tabs: QueryTab[], connId: string): string {
+  let max = 0;
+  for (const t of tabs) {
+    if (t.connId !== connId) continue;
+    const m = /^Query\s*(\d+)$/i.exec(t.title.trim());
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  return `Query${max + 1}`;
+}
 let promptResolver: ((v: string | null) => void) | null = null;
 
 /** Tulis baris log error ke file log backend (best-effort, tanpa await di caller). */
@@ -354,6 +402,41 @@ export const useStore = create<Store>((set, get) => ({
     }
   },
 
+  restoreSessionConnections: async () => {
+    const sess = readSession();
+    if (!sess || sess.openConnections.length === 0) return;
+    const savedIds = new Set(get().savedList.map((s) => s.id));
+    const toOpen = sess.openConnections.filter((oc) => savedIds.has(oc.savedId));
+    if (toOpen.length === 0) return;
+    sessionRestoring = true;
+    try {
+      let targetActiveId: string | null = null;
+      for (const oc of toOpen) {
+        if (get().connections.some((c) => c.savedId === oc.savedId)) continue;
+        try {
+          await get().connectSaved(oc.savedId);
+          const live = get().connections.find((c) => c.savedId === oc.savedId);
+          if (live) {
+            if (oc.activeDatabase && live.databases.includes(oc.activeDatabase)) {
+              await get().selectDatabase(live.id, oc.activeDatabase);
+            }
+            if (oc.savedId === sess.activeSavedId) {
+              targetActiveId = live.id;
+            }
+          }
+        } catch {
+          // ignore offline/unreachable server during auto-restore; tabs stay preserved
+        }
+      }
+      if (targetActiveId) {
+        get().setActiveConn(targetActiveId);
+      }
+    } finally {
+      sessionRestoring = false;
+      persistSession();
+    }
+  },
+
   connectAdhoc: async (params, name) => {
     const id = crypto.randomUUID();
     const version = await invoke<string>("connect", { id, params });
@@ -417,8 +500,13 @@ export const useStore = create<Store>((set, get) => ({
       schema: null,
     };
     const tabId = crypto.randomUUID();
-    // pairing ulang tab sesi yang belum punya koneksi (restore setelah close paksa)
-    const restoredTabs = get().queryTabs.filter((t) => !t.connId && t.connName === conn.name);
+    // pairing ulang tab sesi yang belum punya koneksi (restore setelah close/reopen)
+    const restoredTabs = get().queryTabs.filter(
+      (t) =>
+        !t.connId &&
+        (((t as any).savedId && (t as any).savedId === savedId) || t.connName === conn.name)
+    );
+    const preferredTab = restoredTabs.find((t) => (t as any).wasActive) ?? restoredTabs[0];
     set((s) => {
       // stash UI koneksi aktif lama; koneksi baru mulai dgn Query tab baru
       const prevId = s.activeConnId;
@@ -446,13 +534,12 @@ export const useStore = create<Store>((set, get) => ({
                 {
                   id: tabId,
                   connId: id,
-                  title: `Query${++tabCounter}`,
-                  text: "",
+                  title: nextQueryTitle(s.queryTabs, id),
+                  text: `${getT(useI18nStore.getState().lang)("sqlPlaceholder")}\n`,
                   result: null,
                 },
               ],
-        activeQueryTabId:
-          restoredTabs.length > 0 ? restoredTabs[0].id : tabId,
+        activeQueryTabId: preferredTab ? preferredTab.id : tabId,
       };
     });
     await get().refreshConn(id);
@@ -636,15 +723,16 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   newQueryTab: (connId) => {
-    tabCounter += 1;
-    const tab: QueryTab = {
-      id: crypto.randomUUID(),
-      connId,
-      title: `Query${tabCounter}`,
-      text: "-- Tulis SQL di sini, F9 untuk eksekusi\n",
-      result: null,
-    };
-    set((s) => ({ queryTabs: [...s.queryTabs, tab], activeQueryTabId: tab.id }));
+    set((s) => {
+      const tab: QueryTab = {
+        id: crypto.randomUUID(),
+        connId,
+        title: nextQueryTitle(s.queryTabs, connId),
+        text: `${getT(useI18nStore.getState().lang)("sqlPlaceholder")}\n`,
+        result: null,
+      };
+      return { queryTabs: [...s.queryTabs, tab], activeQueryTabId: tab.id };
+    });
   },
 
   openDesignerTab: (connId, db, table, kind) => {

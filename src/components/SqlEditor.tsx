@@ -16,6 +16,7 @@ import { writeTextFile } from "@tauri-apps/plugin-fs";
 import ContextMenu, { MenuItem } from "./ContextMenu";
 import TableDesigner from "./TableDesigner";
 import SchemaDesigner from "./SchemaDesigner";
+import { useI18n } from "../i18n";
 
 const language = new Compartment();
 const theme = new Compartment();
@@ -104,6 +105,7 @@ function colsOf(schema: TableSchema[], table: string): Comp[] {
 }
 
 export default function SqlEditor() {
+  const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const activeTabId = useStore((s) => s.activeQueryTabId);
@@ -117,7 +119,10 @@ export default function SqlEditor() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameVal, setRenameVal] = useState("");
   const [closing, setClosing] = useState<QueryTab | null>(null);
-  const PLACEHOLDER = "-- Tulis SQL di sini — F9 atau Ctrl/Cmd+Enter untuk eksekusi";
+  const PLACEHOLDERS = [
+    "-- Tulis SQL di sini — F9 atau Ctrl/Cmd+Enter untuk eksekusi",
+    "-- Write SQL here — press F9 or Ctrl/Cmd+Enter to execute",
+  ];
 
   // (re)create editor saat ganti tab aktif (skip tab designer — editor tidak dirender)
   useEffect(() => {
@@ -327,43 +332,43 @@ export default function SqlEditor() {
       const language =
         conn?.dbType === "postgres" ? "postgresql" : conn?.dbType === "sqlite" ? "sqlite" : "mysql";
       replaceAllSql(mod.format(all, { language, keywordCase: "upper" }));
-      useStore.setState({ statusMessage: "SQL diformat" });
+      useStore.setState({ statusMessage: t("tbSqlFormatted") });
     } catch (e) {
-      useStore.setState({ statusMessage: `Format gagal: ${e}` });
+      useStore.setState({ statusMessage: `${t("tbFormatFailed")}: ${e}` });
     }
   };
   const editorMenu = (): MenuItem[] => [
-    { label: "▶ Run (kursor / seleksi)", onClick: () => { if (tab) useStore.getState().runQuery(tab.id, getRunSql() ?? undefined); } },
-    { label: "⏩ Run semua statement", onClick: () => { if (tab) useStore.getState().runAllQueries(tab.id); } },
-    { label: "🔬 Explain", onClick: () => { if (!tab) return; const q = (getRunSql() ?? "").trim().replace(/;+\s*$/, ""); if (q) useStore.getState().runQuery(tab.id, (conn?.dbType === "sqlite" ? "EXPLAIN QUERY PLAN " : "EXPLAIN ") + q); } },
-    { label: "✨ Format SQL", onClick: doFormatEditor },
+    { label: `▶ ${t("edRunCursor")}`, onClick: () => { if (tab) useStore.getState().runQuery(tab.id, getRunSql() ?? undefined); } },
+    { label: `⏩ ${t("edRunAll")}`, onClick: () => { if (tab) useStore.getState().runAllQueries(tab.id); } },
+    { label: `🔬 ${t("edExplain")}`, onClick: () => { if (!tab) return; const q = (getRunSql() ?? "").trim().replace(/;+\s*$/, ""); if (q) useStore.getState().runQuery(tab.id, (conn?.dbType === "sqlite" ? "EXPLAIN QUERY PLAN " : "EXPLAIN ") + q); } },
+    { label: `✨ ${t("edFormatSql")}`, onClick: doFormatEditor },
     { separator: true, label: "" },
-    { label: "Potong", onClick: cutSel },
-    { label: "Salin", onClick: copySel },
-    { label: "Tempel", onClick: pasteClip },
-    { label: "Pilih semua", onClick: () => { const v = viewRef.current; if (v) { selectAll(v); v.focus(); } } },
+    { label: t("edCut"), onClick: cutSel },
+    { label: t("edCopy"), onClick: copySel },
+    { label: t("edPaste"), onClick: pasteClip },
+    { label: t("edSelectAll"), onClick: () => { const v = viewRef.current; if (v) { selectAll(v); v.focus(); } } },
     { separator: true, label: "" },
-    { label: "Comment / uncomment", onClick: () => { const v = viewRef.current; if (v) { toggleComment(v); v.focus(); } } },
-    { label: "Find / Replace…", onClick: () => openSearch() },
+    { label: t("edToggleComment"), onClick: () => { const v = viewRef.current; if (v) { toggleComment(v); v.focus(); } } },
+    { label: t("edFindReplace"), onClick: () => openSearch() },
   ];
 
   return (
     <div className="sql-editor">
       <div className="editor-tabs">
-        {tabs.map((t) => (
+        {tabs.map((qt) => (
           <span
-            key={t.id}
-            className={"tab" + (t.id === activeTabId ? " active" : "") + (t.kind ? " designer" : "")}
-            onClick={() => useStore.getState().setActiveQueryTab(t.id)}
+            key={qt.id}
+            className={"tab" + (qt.id === activeTabId ? " active" : "") + (qt.kind ? " designer" : "")}
+            onClick={() => useStore.getState().setActiveQueryTab(qt.id)}
             onDoubleClick={() => {
-              if (t.kind) return;
-              setRenaming(t.id);
-              setRenameVal(t.title);
+              if (qt.kind) return;
+              setRenaming(qt.id);
+              setRenameVal(qt.title);
             }}
-            title="Klik ganda untuk ganti nama tab"
+            title={t("edRenameTabTip")}
           >
-            {t.kind === "schema-designer" ? "⬚ " : t.kind ? "✎ " : ""}
-            {renaming === t.id ? (
+            {qt.kind === "schema-designer" ? "⬚ " : qt.kind ? "✎ " : ""}
+            {renaming === qt.id ? (
               <input
                 className="tab-rename"
                 autoFocus
@@ -373,7 +378,7 @@ export default function SqlEditor() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     if (renameVal.trim())
-                      useStore.getState().renameQueryTab(t.id, renameVal.trim());
+                      useStore.getState().renameQueryTab(qt.id, renameVal.trim());
                     setRenaming(null);
                   } else if (e.key === "Escape") {
                     setRenaming(null);
@@ -381,21 +386,21 @@ export default function SqlEditor() {
                 }}
                 onBlur={() => {
                   if (renameVal.trim())
-                    useStore.getState().renameQueryTab(t.id, renameVal.trim());
+                    useStore.getState().renameQueryTab(qt.id, renameVal.trim());
                   setRenaming(null);
                 }}
               />
             ) : (
-              t.title
+              qt.title
             )}
             <button
               className="chip-x"
               onClick={(e) => {
                 e.stopPropagation();
-                const txt = t.text.trim();
-                const meaningful = !t.kind && txt !== "" && txt !== PLACEHOLDER;
-                if (meaningful) setClosing(t);
-                else useStore.getState().closeQueryTab(t.id);
+                const txt = qt.text.trim();
+                const meaningful = !qt.kind && txt !== "" && !PLACEHOLDERS.includes(txt);
+                if (meaningful) setClosing(qt);
+                else useStore.getState().closeQueryTab(qt.id);
               }}
             >
               ×
@@ -442,14 +447,14 @@ export default function SqlEditor() {
       {closing && (
         <div className="modal-backdrop" onClick={() => setClosing(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Tutup tab "{closing.title}"?</h2>
-            <p className="hint">Tab ini berisi query yang belum disimpan.</p>
+            <h2>{t("edCloseTabTitle", { title: closing.title })}</h2>
+            <p className="hint">{t("edCloseTabHint")}</p>
             <div className="modal-actions">
-              <button onClick={() => setClosing(null)}>Batal</button>
+              <button onClick={() => setClosing(null)}>{t("cancel")}</button>
               <button
                 onClick={async () => {
                   const path = await save({
-                    title: "Simpan query",
+                    title: t("edSaveQueryTitle"),
                     defaultPath: `${closing.title}.sql`,
                     filters: [{ name: "SQL", extensions: ["sql"] }],
                   });
@@ -460,7 +465,7 @@ export default function SqlEditor() {
                   }
                 }}
               >
-                Simpan ke file…
+                {t("edSaveToFile")}
               </button>
               <button
                 className="danger"
@@ -469,7 +474,7 @@ export default function SqlEditor() {
                   setClosing(null);
                 }}
               >
-                Tutup tanpa simpan
+                {t("edCloseWithoutSave")}
               </button>
             </div>
           </div>

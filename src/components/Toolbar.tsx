@@ -1,8 +1,24 @@
 import { useState, useEffect } from "react";
 import { useStore } from "../store";
 import { getRunSql, insertAtCursor, getAllSql, replaceAllSql } from "../editorBridge";
+import { useI18n } from "../i18n";
+import {
+  ExplainIcon,
+  FormatIcon,
+  GearIcon,
+  MoonIcon,
+  PlayAllIcon,
+  PlayIcon,
+  PlugIcon,
+  QueryPlusIcon,
+  RefreshIcon,
+  SnippetIcon,
+  SparkleIcon,
+  SunIcon,
+} from "./DbIcons";
 
 export default function Toolbar() {
+  const { t } = useI18n();
   const connections = useStore((s) => s.connections);
   const activeConnId = useStore((s) => s.activeConnId);
   const activeTabId = useStore((s) => s.activeQueryTabId);
@@ -13,11 +29,22 @@ export default function Toolbar() {
   const [theme, setTheme] = useState<"light" | "dark">(
     () => (localStorage.getItem("opensyog.theme") === "dark" ? "dark" : "light")
   );
+
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     try { localStorage.setItem("opensyog.theme", theme); } catch { /* ignore */ }
   }, [theme]);
-  const toggleTheme = () => setTheme((t) => (t === "dark" ? "light" : "dark"));
+
+  useEffect(() => {
+    const sync = (e: Event) => {
+      const next = (e as CustomEvent<"light" | "dark">).detail;
+      if (next === "light" || next === "dark") setTheme(next);
+    };
+    window.addEventListener("opensyog:theme-changed", sync);
+    return () => window.removeEventListener("opensyog:theme-changed", sync);
+  }, []);
+
+  const toggleTheme = () => setTheme((cur) => (cur === "dark" ? "light" : "dark"));
 
   const explain = () => {
     if (!activeTabId) return;
@@ -31,40 +58,45 @@ export default function Toolbar() {
     const sql = getAllSql();
     if (!sql || !sql.trim()) return;
     try {
-      // @ts-ignore dependency opsional (jalankan: npm i sql-formatter)
+      // @ts-ignore optional dependency
       const mod: any = await import("sql-formatter");
       const language =
         conn?.dbType === "postgres" ? "postgresql" : conn?.dbType === "sqlite" ? "sqlite" : "mysql";
       const out = mod.format(sql, { language, keywordCase: "upper" });
       replaceAllSql(out);
-      useStore.setState({ statusMessage: "SQL diformat" });
+      useStore.setState({ statusMessage: t("tbSqlFormatted") });
     } catch (e) {
-      useStore.setState({ statusMessage: `Format gagal: ${e}` });
+      useStore.setState({ statusMessage: `${t("tbFormatFailed")}: ${e}` });
     }
   };
 
   return (
     <>
     <div className="toolbar2">
-      {conn ? (
-        <>
-          <span className="tb-conn">
-            {conn.color ? <span className="conn-dot" style={{ background: conn.color }} /> : null}{conn.dbType === "mysql" ? "🐬" : conn.dbType === "postgres" ? "🐘" : "🪶"} {conn.name}
-          </span>
-          <select
-            className="tb-db"
-            value={conn.activeDatabase ?? ""}
-            onChange={(e) => useStore.getState().selectDatabase(conn.id, e.target.value)}
-            title="Database aktif"
-          >
-            <option value="" disabled>— pilih database —</option>
-            {conn.databases.map((db) => (
-              <option key={db} value={db}>{db}</option>
-            ))}
-          </select>
-        </>
-      ) : (
-        <span className="tb-conn muted2">Belum ada koneksi aktif</span>
+      {/* New Connection placed at far left (SQLyog-style primary entry) */}
+      <button
+        className="tb-btn tb-new-conn"
+        title={t("tbNewTip")}
+        onClick={() => window.dispatchEvent(new CustomEvent("opensyog:new-connection"))}
+      >
+        <PlugIcon size={15} className="tb-ic-plug" />
+        <span className="tb-lb">{t("tbNew")}</span>
+      </button>
+
+      <span className="tb-sep" />
+
+      {conn && (
+        <select
+          className="tb-db"
+          value={conn.activeDatabase ?? ""}
+          onChange={(e) => useStore.getState().selectDatabase(conn.id, e.target.value)}
+          title={t("tbActiveDbTip")}
+        >
+          <option value="" disabled>{t("tbSelectDb")}</option>
+          {conn.databases.map((db) => (
+            <option key={db} value={db}>{db}</option>
+          ))}
+        </select>
       )}
 
       <span className="tb-sep" />
@@ -72,39 +104,39 @@ export default function Toolbar() {
       <div className="tb-group">
         <button
           className="tb-btn exec"
-          title="Jalankan statement di posisi kursor / teks terseleksi (F9)"
+          title={t("tbExecuteTip")}
           disabled={!canRun}
           onClick={() => activeTabId && useStore.getState().runQuery(activeTabId, getRunSql() ?? undefined)}
         >
-          <span className="tb-ic">▶</span>
-          <span className="tb-lb">Execute</span>
+          <PlayIcon size={13} className="tb-ic-exec" />
+          <span className="tb-lb">{t("tbExecute")}</span>
         </button>
         <button
           className="tb-btn"
-          title="Jalankan semua statement di tab (hasil per tab)"
+          title={t("tbAllTip")}
           disabled={!canRun}
           onClick={() => activeTabId && useStore.getState().runAllQueries(activeTabId)}
         >
-          <span className="tb-ic">⏩</span>
-          <span className="tb-lb">All</span>
+          <PlayAllIcon size={13} className="tb-ic-exec" />
+          <span className="tb-lb">{t("tbAll")}</span>
         </button>
         <button
           className="tb-btn"
-          title="Tampilkan rencana eksekusi (EXPLAIN) statement aktif"
+          title={t("tbExplainTip")}
           disabled={!canRun}
           onClick={explain}
         >
-          <span className="tb-ic">🔬</span>
-          <span className="tb-lb">Explain</span>
+          <ExplainIcon size={14} className="tb-ic-accent" />
+          <span className="tb-lb">{t("tbExplain")}</span>
         </button>
         <button
           className="tb-btn"
-          title="Format / rapikan SQL (seluruh editor)"
+          title={t("tbFormatTip")}
           disabled={!activeTabId}
           onClick={doFormat}
         >
-          <span className="tb-ic">✨</span>
-          <span className="tb-lb">Format</span>
+          <FormatIcon size={14} className="tb-ic-muted" />
+          <span className="tb-lb">{t("tbFormat")}</span>
         </button>
       </div>
 
@@ -113,80 +145,74 @@ export default function Toolbar() {
       <div className="tb-group">
         <button
           className="tb-btn"
-          title="Tab query baru (Ctrl+T)"
+          title={t("tbQueryTip")}
           disabled={!conn}
           onClick={() => conn && useStore.getState().newQueryTab(conn.id)}
         >
-          <span className="tb-ic">＋</span>
-          <span className="tb-lb">Query</span>
+          <QueryPlusIcon size={14} className="tb-ic-accent" />
+          <span className="tb-lb">{t("tbQuery")}</span>
         </button>
         <button
           className="tb-btn"
-          title="Refresh object browser (F5)"
+          title={t("tbRefreshTip")}
           disabled={!conn}
           onClick={() => conn && useStore.getState().refreshConn(conn.id)}
         >
-          <span className="tb-ic">⟳</span>
-          <span className="tb-lb">Refresh</span>
+          <RefreshIcon size={14} className="tb-ic-muted" />
+          <span className="tb-lb">{t("tbRefresh")}</span>
         </button>
         <button
           className="tb-btn"
-          title="Koneksi baru"
-          onClick={() => window.dispatchEvent(new CustomEvent("opensyog:new-connection"))}
-        >
-          <span className="tb-ic">🔌</span>
-          <span className="tb-lb">New</span>
-        </button>
-        <button
-          className="tb-btn"
-          title="Snippet SQL tersimpan"
+          title={t("tbSnippetsTip")}
           onClick={() => setShowSnip(true)}
         >
-          <span className="tb-ic">📑</span>
-          <span className="tb-lb">Snippets</span>
+          <SnippetIcon size={14} className="tb-ic-amber" />
+          <span className="tb-lb">{t("tbSnippets")}</span>
         </button>
         <button
           className="tb-btn"
-          title="Asisten AI SQL (generate / explain / fix)"
+          title={t("tbAiTip")}
           onClick={() => window.dispatchEvent(new CustomEvent("opensyog:ai-assistant"))}
         >
-          <span className="tb-ic">🤖</span>
-          <span className="tb-lb">AI</span>
+          <SparkleIcon size={14} className="tb-ic-purple" />
+          <span className="tb-lb">{t("tbAi")}</span>
         </button>
       </div>
 
       <span className="spacer" />
       <button
+        className="tb-btn"
+        title={t("tbConfigTip")}
+        onClick={() => window.dispatchEvent(new CustomEvent("opensyog:open-config"))}
+      >
+        <GearIcon size={14} className="tb-ic-muted" />
+      </button>
+      <button
         className="tb-btn theme-toggle"
-        title={theme === "dark" ? "Beralih ke tema terang" : "Beralih ke tema gelap"}
+        title={theme === "dark" ? t("tbSwitchLight") : t("tbSwitchDark")}
         onClick={toggleTheme}
       >
-        <span className="tb-ic">{theme === "dark" ? "☀️" : "🌙"}</span>
+        {theme === "dark" ? <SunIcon size={14} className="tb-ic-amber" /> : <MoonIcon size={14} className="tb-ic-muted" />}
       </button>
-      <span className="tb-info">
-        {conn?.version ? <span className="tb-version">{conn.version}</span> : null}
-      </span>
     </div>
     {showSnip && (
       <div className="modal-backdrop" onClick={() => setShowSnip(false)}>
         <div className="modal" onClick={(e) => e.stopPropagation()}>
-          <h2>📑 Snippet SQL</h2>
+          <h2>{t("snippetsTitle")}</h2>
           <div className="modal-actions" style={{ justifyContent: "flex-start" }}>
             <button
               onClick={async () => {
                 const sql = (getRunSql() ?? "").trim();
                 if (!sql) return;
-                const name = await useStore.getState().askInput("Nama snippet:");
+                const name = await useStore.getState().askInput(t("snippetsPromptName"));
                 if (name) useStore.getState().addSnippet(name, sql);
               }}
             >
-              ＋ Simpan statement aktif
+              {t("snippetsSaveCurrent")}
             </button>
           </div>
           {snippets.length === 0 ? (
-            <p className="hint">
-              Belum ada snippet. Letakkan kursor / seleksi di statement, lalu "Simpan statement aktif".
-            </p>
+            <p className="hint">{t("snippetsEmpty")}</p>
           ) : (
             <ul className="snippet-list">
               {snippets.map((sn) => (
@@ -199,9 +225,9 @@ export default function Toolbar() {
                         setShowSnip(false);
                       }}
                     >
-                      Sisipkan
+                      {t("snippetsInsert")}
                     </button>
-                    <button className="danger-text" title="Hapus snippet" onClick={() => useStore.getState().deleteSnippet(sn.id)}>
+                    <button className="danger-text" title={t("snippetsDeleteTip")} onClick={() => useStore.getState().deleteSnippet(sn.id)}>
                       ✕
                     </button>
                   </span>
@@ -210,7 +236,7 @@ export default function Toolbar() {
             </ul>
           )}
           <div className="modal-actions">
-            <button onClick={() => setShowSnip(false)}>Tutup</button>
+            <button onClick={() => setShowSnip(false)}>{t("close")}</button>
           </div>
         </div>
       </div>

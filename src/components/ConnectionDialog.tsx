@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useStore, SavedConnection, SshConfig } from "../store";
+import { useI18n } from "../i18n";
 
 const emptyForm = {
   name: "",
+  group: "",
   db_type: "mysql",
   color: "",
   host: "127.0.0.1",
@@ -20,18 +22,42 @@ const emptyForm = {
   },
 };
 
+const COLOR_OPTIONS = [
+  { value: "", label: "None" },
+  { value: "#ef4444", label: "Red" },
+  { value: "#f59e0b", label: "Amber" },
+  { value: "#10b981", label: "Emerald" },
+  { value: "#3b82f6", label: "Blue" },
+  { value: "#8b5cf6", label: "Violet" },
+  { value: "#64748b", label: "Slate" },
+];
+
+const ENGINES = [
+  { id: "mysql", label: "MySQL / MariaDB", defaultPort: 3306, badge: "MYSQL" },
+  { id: "postgres", label: "PostgreSQL", defaultPort: 5432, badge: "PGSQL" },
+  { id: "sqlite", label: "SQLite", defaultPort: 0, badge: "FILE" },
+] as const;
+
 export default function ConnectionDialog({
   onClose,
   edit,
+  initialGroup,
 }: {
   onClose: () => void;
   edit?: SavedConnection | null;
+  initialGroup?: string | null;
 }) {
+  const { t } = useI18n();
+  const savedList = useStore((s) => s.savedList);
+  const existingGroups = Array.from(
+    new Set(savedList.map((c) => (c.group ?? "").trim()).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
   const [form, setForm] = useState(() =>
     edit
       ? {
           ...emptyForm,
           name: edit.name,
+          group: edit.group ?? "",
           db_type: edit.db_type,
           color: edit.color ?? "",
           host: edit.host,
@@ -49,52 +75,82 @@ export default function ConnectionDialog({
             private_key_path: edit.ssh?.private_key_path ?? "",
           },
         }
-      : emptyForm
+      : { ...emptyForm, group: initialGroup ?? "" }
   );
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<"test" | "connect" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [testOk, setTestOk] = useState<string | null>(null);
-  const [mode, setMode] = useState<"connect" | "save">("connect");
+  const [showPw, setShowPw] = useState(false);
+  const [showSshPw, setShowSshPw] = useState(false);
 
-  // mode edit: prefill password (MySQL & SSH) dari keyring agar tidak perlu ketik ulang
+  const busy = busyAction !== null;
+
+  // Prefill saved passwords from OS keyring when editing
   useEffect(() => {
     if (!edit) return;
     (async () => {
       try {
         const pw = await invoke<string | null>("get_saved_password", { id: edit.id });
-        if (pw) set("password", pw);
+        if (pw) setForm((f) => ({ ...f, password: pw }));
         if (edit.ssh) {
           const spw = await invoke<string | null>("get_saved_ssh_password", { id: edit.id });
-          if (spw) setSsh("password", spw);
+          if (spw) setForm((f) => ({ ...f, ssh: { ...f.ssh, password: spw } }));
         }
       } catch {
-        // keyring tidak tersedia / tidak ada password — biarkan kosong
+        // Keyring unavailable or empty
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [edit?.id]);
 
-  const set = (k: string, v: any) => setForm((f) => ({ ...f, [k]: v }));
-  const setSsh = (k: string, v: any) =>
+  const set = (k: string, v: any) => {
+    setError(null);
+    setTestOk(null);
+    setForm((f) => ({ ...f, [k]: v }));
+  };
+
+  const setSsh = (k: string, v: any) => {
+    setError(null);
+    setTestOk(null);
     setForm((f) => ({ ...f, ssh: { ...f.ssh, [k]: v } }));
+  };
 
   const isSqlite = form.db_type === "sqlite";
   const defaultName = () =>
-    isSqlite ? (form.database.split(/[\\/]/).pop() || "SQLite") : `${form.host}:${form.port}`;
+    isSqlite ? form.database.split(/[\\/]/).pop() || "SQLite" : `${form.host}:${form.port}`;
+
+  const connectionPreview = isSqlite
+    ? `sqlite://${form.database || "<select-file>"}`
+    : `${form.db_type}://${form.user || "user"}@${form.host || "127.0.0.1"}:${form.port}${
+        form.database ? `/${form.database}` : ""
+      }${form.use_ssh && form.ssh.host ? ` via ${form.ssh.host}` : ""}`;
+
   const pickDbFile = async () => {
     const file = await open({
       multiple: false,
-      title: "Pilih / buat file database SQLite",
+      title: t("connSqlitePickTitle"),
       filters: [
         { name: "SQLite", extensions: ["db", "sqlite", "sqlite3", "db3"] },
-        { name: "Semua file", extensions: ["*"] },
+        { name: t("connAllFiles"), extensions: ["*"] },
       ],
     });
     if (file) set("database", file as string);
   };
 
-  const testOnly = async () => {
-    setBusy(true);
+  const pickKey = async () => {
+    const file = await open({ multiple: false, title: t("connSshPickTitle") });
+    if (file) setSsh("private_key_path", file as string);
+  };
+
+  const sshFromForm = () => ({
+    host: form.ssh.host,
+    port: form.ssh.port,
+    user: form.ssh.user,
+    password: form.ssh.password || null,
+    private_key_path: form.ssh.private_key_path || null,
+  });
+
+  const connectOnly = async () => {
+    setBusyAction("connect");
     setError(null);
     try {
       await useStore.getState().connectAdhoc(
@@ -114,17 +170,18 @@ export default function ConnectionDialog({
     } catch (e: any) {
       setError(String(e));
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
   const saveAndConnect = async () => {
-    setBusy(true);
+    setBusyAction("save");
     setError(null);
     try {
       const saved: SavedConnection = {
         id: edit?.id ?? crypto.randomUUID(),
         name: form.name || defaultName(),
+        group: form.group.trim() || null,
         db_type: form.db_type,
         color: form.color || null,
         host: form.host,
@@ -145,38 +202,25 @@ export default function ConnectionDialog({
       };
       await useStore.getState().saveConn(
         saved,
-        // saat edit dengan password kosong: jangan overwrite password lama di keyring
         form.save_password && form.password !== "" ? form.password : undefined
       );
-      // password SSH disimpan ke keyring terpisah (kompatibel dgn hasil import)
       if (form.use_ssh && form.ssh.password) {
-        await invoke("store_ssh_password", { id: saved.id, password: form.ssh.password }).catch(() => {});
+        await invoke("store_ssh_password", {
+          id: saved.id,
+          password: form.ssh.password,
+        }).catch(() => {});
       }
       await useStore.getState().connectSaved(saved.id);
       onClose();
     } catch (e: any) {
       setError(String(e));
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
-  const pickKey = async () => {
-    const file = await open({ multiple: false, title: "Pilih private key SSH" });
-    if (file) setSsh("private_key_path", file as string);
-  };
-
-  // SSH params untuk test/connect ad-hoc (bukan tersimpan)
-  const sshFromForm = () => ({
-    host: form.ssh.host,
-    port: form.ssh.port,
-    user: form.ssh.user,
-    password: form.ssh.password || null,
-    private_key_path: form.ssh.private_key_path || null,
-  });
-
   const testConn = async () => {
-    setBusy(true);
+    setBusyAction("test");
     setError(null);
     setTestOk(null);
     try {
@@ -192,198 +236,401 @@ export default function ConnectionDialog({
           ssh: form.use_ssh ? sshFromForm() : null,
         },
       });
-      setTestOk(`✔ ${version}`);
+      setTestOk(version);
     } catch (e: any) {
       setTestOk(null);
-      setError(`Test koneksi gagal: ${e}`);
+      setError(`${t("connTestFailed")}: ${e}`);
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!busy) void saveAndConnect();
+  };
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal wide" onClick={(e) => e.stopPropagation()}>
-        <h2>{edit ? `Edit Connection — ${edit.name}` : "New Connection"}</h2>
-        <label>
-          Nama koneksi
-          <input
-            value={form.name}
-            onChange={(e) => set("name", e.target.value)}
-            placeholder="mis. Localhost Dev"
-          />
-        </label>
-        <label>
-          Warna koneksi (penanda, mis. merah = produksi)
-          <div className="color-swatches">
-            {["", "#ef4444", "#f59e0b", "#10b981", "#3b82f6", "#8b5cf6", "#64748b"].map((col) => (
-              <button
-                key={col || "none"}
-                type="button"
-                className={"swatch" + (form.color === col ? " active" : "") + (col ? "" : " none")}
-                style={col ? { background: col } : undefined}
-                title={col || "Tanpa warna"}
-                onClick={() => set("color", col)}
-              >
-                {col ? "" : "×"}
-              </button>
-            ))}
+    <div className="modal-backdrop">
+      <form
+        className="modal cd-modal"
+        onSubmit={handleSubmit}
+        style={
+          form.color
+            ? ({ ["--cd-stripe" as any]: form.color } as React.CSSProperties)
+            : undefined
+        }
+      >
+        <div className="cd-stripe" />
+
+        <div className="cd-header">
+          <div className="cd-header-main">
+            <h2>{edit ? `${t("connEditTitle")} — ${edit.name}` : t("connNewTitle")}</h2>
+            <p className="cd-subtitle">{t("connSubtitle")}</p>
           </div>
-        </label>
-        <label>
-          Database type
-          <select
-            value={form.db_type}
-            onChange={(e) => {
-              const t = e.target.value;
-              set("db_type", t);
-              set("port", t === "mysql" ? 3306 : t === "postgres" ? 5432 : 0);
-            }}
+          <button
+            type="button"
+            className="cd-close"
+            onClick={onClose}
+            disabled={busy}
+            aria-label={t("close")}
+            title={t("close")}
           >
-            <option value="mysql">MySQL / MariaDB</option>
-            <option value="postgres">PostgreSQL</option>
-            <option value="sqlite">SQLite</option>
-          </select>
-        </label>
-        {isSqlite && (
-          <div className="row">
-            <label className="grow">
-              File database SQLite
+            ×
+          </button>
+        </div>
+
+        <div className="cd-preview" title={connectionPreview}>
+          <span
+            className="cd-preview-dot"
+            style={{ background: form.color || "var(--accent)" }}
+          />
+          <code className="cd-preview-uri">{connectionPreview}</code>
+        </div>
+
+        <div className="cd-body">
+          {/* Engine selector */}
+          <div className="cd-field">
+            <span className="cd-label">{t("connEngine")}</span>
+            <div className="cd-engine-grid" role="radiogroup" aria-label={t("connEngine")}>
+              {ENGINES.map((eng) => {
+                const active = form.db_type === eng.id;
+                return (
+                  <button
+                    key={eng.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={"cd-engine-card" + (active ? " active" : "")}
+                    onClick={() => {
+                      set("db_type", eng.id);
+                      set("port", eng.defaultPort);
+                    }}
+                  >
+                    <span className="cd-engine-badge">{eng.badge}</span>
+                    <span className="cd-engine-name">{eng.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Connection Name + Color Tag */}
+          <div className="cd-grid-identity">
+            <label className="cd-field">
+              <span className="cd-label">{t("connName")}</span>
               <input
-                value={form.database}
-                onChange={(e) => set("database", e.target.value)}
-                placeholder="/path/ke/database.sqlite (dibuat bila belum ada)"
+                type="text"
+                autoFocus
+                value={form.name}
+                onChange={(e) => set("name", e.target.value)}
+                placeholder={t("connNamePlaceholder")}
               />
             </label>
-            <button onClick={pickDbFile}>Browse…</button>
+
+            <div className="cd-field">
+              <span className="cd-label" title={t("connColorHint")}>
+                {t("connColor")}
+              </span>
+              <div className="cd-swatches" role="radiogroup" aria-label={t("connColor")}>
+                {COLOR_OPTIONS.map((c) => {
+                  const active = form.color === c.value;
+                  return (
+                    <button
+                      key={c.value || "none"}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={
+                        "cd-swatch" +
+                        (active ? " active" : "") +
+                        (c.value ? "" : " none")
+                      }
+                      style={c.value ? { background: c.value } : undefined}
+                      title={c.value ? c.label : t("connColorNone")}
+                      onClick={() => set("color", c.value)}
+                    >
+                      {c.value ? "" : "×"}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
-        )}
-        {!isSqlite && (
-          <>
-        <div className="row">
-          <label className="grow">
-            Host
-            <input value={form.host} onChange={(e) => set("host", e.target.value)} />
-          </label>
-          <label className="small">
-            Port
+
+          {/* Collection / Group */}
+          <label className="cd-field">
+            <span className="cd-label-row">
+              <span className="cd-label">Collection</span>
+              <span className="cd-opt-pill">{t("optional")}</span>
+            </span>
             <input
-              type="number"
-              value={form.port}
-              onChange={(e) => set("port", Number(e.target.value))}
+              type="text"
+              list="cd-collection-list"
+              value={form.group}
+              onChange={(e) => set("group", e.target.value)}
+              placeholder="e.g. Office, Project, Freelance"
             />
+            <datalist id="cd-collection-list">
+              {existingGroups.map((g) => (
+                <option key={g} value={g} />
+              ))}
+            </datalist>
           </label>
-        </div>
-        <div className="row">
-          <label className="grow">
-            User
-            <input value={form.user} onChange={(e) => set("user", e.target.value)} />
-          </label>
-          <label className="grow">
-            Password
-            <input
-              type="password"
-              value={form.password}
-              onChange={(e) => set("password", e.target.value)}
-            />
-          </label>
-        </div>
-        <label>
-          Database (opsional)
-          <input value={form.database} onChange={(e) => set("database", e.target.value)} />
-        </label>
-        <div className="row">
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={form.ssl}
-              onChange={(e) => set("ssl", e.target.checked)}
-            />
-            SSL/TLS
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={form.save_password}
-              onChange={(e) => set("save_password", e.target.checked)}
-            />
-            Simpan password (Windows Credential Manager)
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={form.use_ssh}
-              onChange={(e) => set("use_ssh", e.target.checked)}
-            />
-            Gunakan SSH tunnel
-          </label>
+
+          <div className="cd-divider" />
+
+          {isSqlite ? (
+            <div className="cd-field">
+              <span className="cd-label">{t("connSqliteFile")}</span>
+              <div className="cd-input-group">
+                <input
+                  type="text"
+                  value={form.database}
+                  onChange={(e) => set("database", e.target.value)}
+                  placeholder={t("connSqlitePlaceholder")}
+                />
+                <button type="button" className="cd-browse-btn" onClick={pickDbFile}>
+                  {t("browse")}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="cd-grid-host">
+                <label className="cd-field">
+                  <span className="cd-label">{t("connHost")}</span>
+                  <input
+                    type="text"
+                    className="cd-mono"
+                    value={form.host}
+                    onChange={(e) => set("host", e.target.value)}
+                    placeholder="127.0.0.1"
+                  />
+                </label>
+                <label className="cd-field">
+                  <span className="cd-label">{t("connPort")}</span>
+                  <input
+                    type="number"
+                    className="cd-mono"
+                    value={form.port}
+                    onChange={(e) => set("port", Number(e.target.value))}
+                  />
+                </label>
+              </div>
+
+              <div className="cd-grid-2">
+                <label className="cd-field">
+                  <span className="cd-label">{t("connUser")}</span>
+                  <input
+                    type="text"
+                    className="cd-mono"
+                    value={form.user}
+                    onChange={(e) => set("user", e.target.value)}
+                    placeholder="root"
+                  />
+                </label>
+                <label className="cd-field">
+                  <span className="cd-label">{t("connPassword")}</span>
+                  <div className="cd-pw-wrap">
+                    <input
+                      type={showPw ? "text" : "password"}
+                      value={form.password}
+                      onChange={(e) => set("password", e.target.value)}
+                      placeholder={t("connPasswordPlaceholder")}
+                    />
+                    <button
+                      type="button"
+                      className="cd-pw-toggle"
+                      onClick={() => setShowPw((v) => !v)}
+                      title={showPw ? t("connHidePassword") : t("connShowPassword")}
+                      aria-label={showPw ? t("connHidePassword") : t("connShowPassword")}
+                    >
+                      {showPw ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                </label>
+              </div>
+
+              <label className="cd-field">
+                <span className="cd-label-row">
+                  <span className="cd-label">{t("connDatabase")}</span>
+                  <span className="cd-opt-pill">{t("optional")}</span>
+                </span>
+                <input
+                  type="text"
+                  className="cd-mono"
+                  value={form.database}
+                  onChange={(e) => set("database", e.target.value)}
+                  placeholder={t("connDatabasePlaceholder")}
+                />
+              </label>
+
+              {/* Options */}
+              <div className="cd-options-grid">
+                <label className={"cd-toggle-card" + (form.ssl ? " checked" : "")}>
+                  <input
+                    type="checkbox"
+                    checked={form.ssl}
+                    onChange={(e) => set("ssl", e.target.checked)}
+                  />
+                  <span className="cd-toggle-text">
+                    <span className="cd-toggle-title">{t("connSsl")}</span>
+                    <span className="cd-toggle-desc">{t("connSslHint")}</span>
+                  </span>
+                </label>
+
+                <label className={"cd-toggle-card" + (form.save_password ? " checked" : "")}>
+                  <input
+                    type="checkbox"
+                    checked={form.save_password}
+                    onChange={(e) => set("save_password", e.target.checked)}
+                  />
+                  <span className="cd-toggle-text">
+                    <span className="cd-toggle-title">{t("connSavePassword")}</span>
+                    <span className="cd-toggle-desc">{t("connSavePasswordHint")}</span>
+                  </span>
+                </label>
+
+                <label className={"cd-toggle-card" + (form.use_ssh ? " checked" : "")}>
+                  <input
+                    type="checkbox"
+                    checked={form.use_ssh}
+                    onChange={(e) => set("use_ssh", e.target.checked)}
+                  />
+                  <span className="cd-toggle-text">
+                    <span className="cd-toggle-title">{t("connUseSsh")}</span>
+                    <span className="cd-toggle-desc">{t("connUseSshHint")}</span>
+                  </span>
+                </label>
+              </div>
+
+              {form.use_ssh && (
+                <div className="cd-ssh-panel">
+                  <div className="cd-ssh-head">{t("connSshSection")}</div>
+                  <div className="cd-grid-host">
+                    <label className="cd-field">
+                      <span className="cd-label">{t("connSshHost")}</span>
+                      <input
+                        type="text"
+                        className="cd-mono"
+                        value={form.ssh.host}
+                        onChange={(e) => setSsh("host", e.target.value)}
+                        placeholder={t("connSshHostPlaceholder")}
+                      />
+                    </label>
+                    <label className="cd-field">
+                      <span className="cd-label">{t("connPort")}</span>
+                      <input
+                        type="number"
+                        className="cd-mono"
+                        value={form.ssh.port}
+                        onChange={(e) => setSsh("port", Number(e.target.value))}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="cd-grid-2">
+                    <label className="cd-field">
+                      <span className="cd-label">{t("connSshUser")}</span>
+                      <input
+                        type="text"
+                        className="cd-mono"
+                        value={form.ssh.user}
+                        onChange={(e) => setSsh("user", e.target.value)}
+                        placeholder={t("connSshUserPlaceholder")}
+                      />
+                    </label>
+                    <label className="cd-field">
+                      <span className="cd-label">{t("connSshPassword")}</span>
+                      <div className="cd-pw-wrap">
+                        <input
+                          type={showSshPw ? "text" : "password"}
+                          value={form.ssh.password}
+                          onChange={(e) => setSsh("password", e.target.value)}
+                          placeholder={t("connSshPasswordPlaceholder")}
+                        />
+                        <button
+                          type="button"
+                          className="cd-pw-toggle"
+                          onClick={() => setShowSshPw((v) => !v)}
+                        >
+                          {showSshPw ? "Hide" : "Show"}
+                        </button>
+                      </div>
+                    </label>
+                  </div>
+
+                  <div className="cd-field">
+                    <span className="cd-label-row">
+                      <span className="cd-label">{t("connSshKey")}</span>
+                      <span className="cd-opt-pill">{t("optional")}</span>
+                    </span>
+                    <div className="cd-input-group">
+                      <input
+                        type="text"
+                        className="cd-mono"
+                        value={form.ssh.private_key_path ?? ""}
+                        onChange={(e) => setSsh("private_key_path", e.target.value)}
+                        placeholder={t("connSshKeyPlaceholder")}
+                      />
+                      <button type="button" className="cd-browse-btn" onClick={pickKey}>
+                        {t("browse")}
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="cd-ssh-hint">{t("connSshHint")}</p>
+                </div>
+              )}
+            </>
+          )}
+
+          {error && (
+            <div className="cd-status cd-status-err" role="alert">
+              <span className="cd-status-badge">!</span>
+              <span>{error}</span>
+            </div>
+          )}
+          {testOk && (
+            <div className="cd-status cd-status-ok" role="status">
+              <span className="cd-status-badge">✓</span>
+              <span>{testOk}</span>
+            </div>
+          )}
         </div>
 
-        {form.use_ssh && (
-          <div className="ssh-box">
-            <h3>SSH</h3>
-            <div className="row">
-              <label className="grow">
-                SSH Host
-                <input value={form.ssh.host} onChange={(e) => setSsh("host", e.target.value)} />
-              </label>
-              <label className="small">
-                Port
-                <input
-                  type="number"
-                  value={form.ssh.port}
-                  onChange={(e) => setSsh("port", Number(e.target.value))}
-                />
-              </label>
-            </div>
-            <div className="row">
-              <label className="grow">
-                SSH User
-                <input value={form.ssh.user} onChange={(e) => setSsh("user", e.target.value)} />
-              </label>
-              <label className="grow">
-                SSH Password (opsional utk key)
-                <input
-                  type="password"
-                  value={form.ssh.password}
-                  onChange={(e) => setSsh("password", e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="row">
-              <label className="grow">
-                Private key (opsional)
-                <input
-                  value={form.ssh.private_key_path ?? ""}
-                  onChange={(e) => setSsh("private_key_path", e.target.value)}
-                  placeholder="C:\Users\you\.ssh\id_rsa"
-                />
-              </label>
-              <button onClick={pickKey}>Browse…</button>
-            </div>
-            <p className="hint">
-              Host/port di atas = tujuan setelah tunnel (mis. 127.0.0.1:3306 di server SSH).
-            </p>
+        <div className="cd-footer">
+          <button type="button" className="cd-btn-ghost" onClick={onClose} disabled={busy}>
+            {t("cancel")}
+          </button>
+          <div className="cd-footer-right">
+            <button
+              type="button"
+              className="cd-btn-secondary"
+              disabled={busy}
+              onClick={testConn}
+            >
+              {busyAction === "test" ? t("connTesting") : t("connTest")}
+            </button>
+            <button
+              type="button"
+              className="cd-btn-secondary"
+              disabled={busy}
+              onClick={connectOnly}
+            >
+              {busyAction === "connect" ? t("connConnecting") : t("connConnectOnly")}
+            </button>
+            <button type="submit" className="cd-btn-primary" disabled={busy}>
+              {busyAction === "save"
+                ? t("connConnecting")
+                : edit
+                ? t("connSaveChangesConnect")
+                : t("connSaveConnect")}
+            </button>
           </div>
-        )}
-          </>
-        )}
-
-        {error && <div className="error">{error}</div>}
-        {testOk && <div className="ok">{testOk}</div>}
-        <div className="modal-actions">
-          <button onClick={onClose}>Cancel</button>
-          <button disabled={busy} onClick={testConn}>
-            {busy ? "Menguji..." : "Test Koneksi"}
-          </button>
-          <button disabled={busy} onClick={testOnly}>
-            {busy && mode === "connect" ? "Connecting..." : "Connect saja"}
-          </button>
-          <button className="primary" disabled={busy} onClick={saveAndConnect}>
-            {edit ? "Simpan Perubahan & Connect" : "Simpan & Connect"}
-          </button>
         </div>
-      </div>
+      </form>
     </div>
   );
 }

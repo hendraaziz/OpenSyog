@@ -22,6 +22,8 @@ pub struct SavedConnection {
     pub ssh: Option<SshParams>,
     #[serde(default)]
     pub color: Option<String>,
+    #[serde(default)]
+    pub group: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

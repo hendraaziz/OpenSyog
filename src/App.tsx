@@ -15,9 +15,17 @@ import ObjectSearch from "./components/ObjectSearch";
 import ImportDBeaver from "./components/ImportDBeaver";
 import AiAssistant from "./components/AiAssistant";
 import UpdateDialog, { UpdateInfo } from "./components/UpdateDialog";
+import ConfigDialog from "./components/ConfigDialog";
+import LanguageSetupModal from "./components/LanguageSetupModal";
+import SchemaSyncDialog from "./components/SchemaSyncDialog";
+import SqlBackupRestoreDialog, { SqlTransferMode } from "./components/SqlBackupRestoreDialog";
+import { getT, useI18n, useI18nStore } from "./i18n";
 
 export default function App() {
+  const { t, needsLanguageSetup } = useI18n();
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogInitialGroup, setDialogInitialGroup] = useState<string | null>(null);
+  const [configOpen, setConfigOpen] = useState(false);
   const [editConn, setEditConn] = useState<SavedConnection | null>(null);
   const [userMgmt, setUserMgmt] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,6 +40,8 @@ export default function App() {
   const [objSearch, setObjSearch] = useState(false);
   const [importDbeaver, setImportDbeaver] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [schemaSyncOpen, setSchemaSyncOpen] = useState(false);
+  const [sqlTransfer, setSqlTransfer] = useState<{ mode: SqlTransferMode; connId: string; db?: string | null } | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const {
     connections,
@@ -55,21 +65,32 @@ export default function App() {
   const copyDialog = useStore((s) => s.copyDialog);
 
   useEffect(() => {
-    loadSaved();
-    // saat sudah terkoneksi: "New Connection" buka modal connect (saved list + form baru);
-    // saat belum: langsung form (welcome screen sudah menampilkan saved list)
-    const open = () => {
-      if (useStore.getState().connections.length > 0) setConnectModal(true);
-      else setDialogOpen(true);
+    // Apply saved theme immediately on startup (even before Toolbar mounts)
+    const savedTheme = localStorage.getItem("opensyog.theme") === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", savedTheme);
+
+    loadSaved().then(() => {
+      void useStore.getState().restoreSessionConnections();
+    });
+    const open = (e: Event) => {
+      const grp = (e as CustomEvent<{ group?: string }>).detail?.group ?? null;
+      setDialogInitialGroup(grp);
+      setDialogOpen(true);
     };
     window.addEventListener("opensyog:new-connection", open);
+    const editEv = (e: Event) => {
+      const sc = (e as CustomEvent<SavedConnection>).detail;
+      if (sc) setEditConn(sc);
+    };
+    window.addEventListener("opensyog:edit-connection", editEv);
+    const openConfig = () => setConfigOpen(true);
+    window.addEventListener("opensyog:open-config", openConfig);
     const um = () => setUserMgmt(true);
     window.addEventListener("opensyog:user-management", um);
     const imp = () => setTransferMode("import");
     const exp = () => setTransferMode("export");
     window.addEventListener("opensyog:import-connections", imp);
     window.addEventListener("opensyog:export-connections", exp);
-    // matikan context menu bawaan webview (hindari menu "Reload" dll yang me-reset app)
     const noCtx = (e: MouseEvent) => e.preventDefault();
     window.addEventListener("contextmenu", noCtx);
     const os = () => { if (useStore.getState().activeConnId) setObjSearch(true); };
@@ -78,36 +99,68 @@ export default function App() {
     window.addEventListener("opensyog:import-dbeaver", idb);
     const ai = () => setAiOpen(true);
     window.addEventListener("opensyog:ai-assistant", ai);
-    // Cek update otomatis saat startup (bisa dimatikan -> manual)
+    const ss = () => { if (useStore.getState().connections.length > 0) setSchemaSyncOpen(true); };
+    window.addEventListener("opensyog:schema-sync", ss);
+    const bkp = (e: Event) => {
+      const d = (e as CustomEvent<{ connId?: string; db?: string }>).detail;
+      const cid = d?.connId ?? useStore.getState().activeConnId;
+      if (cid) setSqlTransfer({ mode: "backup", connId: cid, db: d?.db });
+    };
+    window.addEventListener("opensyog:backup-db", bkp);
+    const isql = (e: Event) => {
+      const d = (e as CustomEvent<{ connId?: string; db?: string }>).detail;
+      const cid = d?.connId ?? useStore.getState().activeConnId;
+      if (cid) setSqlTransfer({ mode: "restore", connId: cid, db: d?.db });
+    };
+    window.addEventListener("opensyog:import-sql", isql);
     if (localStorage.getItem("opensyog.autoUpdate") !== "off") {
       import("@tauri-apps/api/core").then(({ invoke }) =>
         invoke<UpdateInfo | null>("check_update").then((u) => { if (u) setUpdate(u); }).catch(() => {})
       );
     }
     const cu = () => {
+      const tr = getT(useI18nStore.getState().lang);
       import("@tauri-apps/api/core").then(async ({ invoke }) => {
         try {
           const u = await invoke<UpdateInfo | null>("check_update");
           if (u) setUpdate(u);
-          else { const { message } = await import("@tauri-apps/plugin-dialog"); await message("Anda sudah memakai versi terbaru.", { title: "OpenSyog", kind: "info" }); }
+          else {
+            const { message } = await import("@tauri-apps/plugin-dialog");
+            await message(tr("upToDateMsg"), { title: "OpenSyog", kind: "info" });
+          }
         } catch (e) {
           const { message } = await import("@tauri-apps/plugin-dialog");
-          await message("Gagal cek update: " + String(e), { title: "OpenSyog", kind: "error" });
+          await message(`${tr("checkUpdateFailed")}: ${String(e)}`, { title: "OpenSyog", kind: "error" });
         }
       });
     };
     window.addEventListener("opensyog:check-update", cu);
     const tau = async () => {
+      const tr = getT(useI18nStore.getState().lang);
       const off = localStorage.getItem("opensyog.autoUpdate") === "off";
       localStorage.setItem("opensyog.autoUpdate", off ? "on" : "off");
       const { message } = await import("@tauri-apps/plugin-dialog");
-      await message(`Cek update otomatis saat buka: ${off ? "AKTIF" : "NONAKTIF"}.`, { title: "OpenSyog", kind: "info" });
+      await message(`${tr("autoUpdateStatus")}: ${off ? tr("enabled") : tr("disabled")}.`, { title: "OpenSyog", kind: "info" });
     };
     window.addEventListener("opensyog:toggle-autoupdate", tau);
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "f" || e.key === "F")) {
         e.preventDefault();
         if (useStore.getState().activeConnId) setObjSearch(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+        e.preventDefault();
+        setConfigOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "q") {
+        if (useStore.getState().connections.length > 0) {
+          e.preventDefault();
+          setSchemaSyncOpen(true);
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "q") {
+        const cid = useStore.getState().activeConnId;
+        if (cid) {
+          e.preventDefault();
+          setSqlTransfer({ mode: "restore", connId: cid });
+        }
       }
     };
     window.addEventListener("keydown", key);
@@ -116,10 +169,15 @@ export default function App() {
       window.removeEventListener("opensyog:object-search", os);
       window.removeEventListener("opensyog:import-dbeaver", idb);
       window.removeEventListener("opensyog:ai-assistant", ai);
+      window.removeEventListener("opensyog:schema-sync", ss);
+      window.removeEventListener("opensyog:backup-db", bkp);
+      window.removeEventListener("opensyog:import-sql", isql);
       window.removeEventListener("opensyog:check-update", cu);
       window.removeEventListener("opensyog:toggle-autoupdate", tau);
       window.removeEventListener("keydown", key);
       window.removeEventListener("opensyog:new-connection", open);
+      window.removeEventListener("opensyog:edit-connection", editEv);
+      window.removeEventListener("opensyog:open-config", openConfig);
       window.removeEventListener("opensyog:user-management", um);
       window.removeEventListener("opensyog:import-connections", imp);
       window.removeEventListener("opensyog:export-connections", exp);
@@ -128,7 +186,7 @@ export default function App() {
 
   const activeConn = connections.find((c) => c.id === activeConnId) ?? null;
 
-  /** Drag splitter antara SQL editor dan area bawah (datagrid) — ubah tinggi editor. */
+  /** Drag splitter between SQL editor and bottom area (datagrid) to resize editor height. */
   const startDrag = (e: React.MouseEvent) => {
     e.preventDefault();
     const container = centerRef.current;
@@ -164,39 +222,18 @@ export default function App() {
       <div className="menubar">
         <span className="brand">OpenSyog</span>
         <MenuBar />
-        <span className="spacer" />
-        {connections.map((c) => (
-          <span
-            key={c.id}
-            className={"conn-chip" + (c.id === activeConnId ? " active" : "")}
-            onClick={() => setActiveConn(c.id)}
-            title={c.version}
-          >
-            {c.color ? <span className="conn-dot" style={{ background: c.color }} /> : null}{c.dbType === "mysql" ? "🐬" : c.dbType === "postgres" ? "🐘" : "🪶"} {c.name}
-            <button
-              className="chip-x"
-              title="Disconnect"
-              onClick={(e) => {
-                e.stopPropagation();
-                closeConn(c.id);
-              }}
-            >
-              ×
-            </button>
-          </span>
-        ))}
       </div>
 
       {(error || appError) && (
         <div className="error-banner">
           <span className="eb-msg">{appError ?? error}</span>
           <span className="spacer" />
-          <button className="mini" onClick={() => setLogOpen(true)} title="Lihat log error lengkap">
+          <button className="mini" onClick={() => setLogOpen(true)} title={t("viewLogTip")}>
             Log
           </button>
           <button
             className="mini"
-            title="Tutup banner"
+            title={t("dismissBannerTip")}
             onClick={() => {
               setAppError(null);
               setError(null);
@@ -207,79 +244,53 @@ export default function App() {
         </div>
       )}
 
-      {connections.length === 0 ? (
-        <div className="welcome">
-          <h1>OpenSyog</h1>
-          <p>MySQL / MariaDB / PostgreSQL / SQLite client — multi OS</p>
-          <button className="big" onClick={() => setDialogOpen(true)}>
-            New Connection
-          </button>
-          {savedList.length > 0 && (
-            <div className="saved-list">
-              <h3>Saved connections</h3>
-              {savedList.map((sc) => (
-                <div key={sc.id} className="saved-item" onClick={() => doConnectSaved(sc.id)}>
-                  {sc.db_type === "mysql" ? "🐬" : sc.db_type === "postgres" ? "🐘" : "🪶"} {sc.name}
-                  {sc.ssh && <span className="tag">SSH</span>}
-                  <span className="muted">
-                    {sc.host}:{sc.port}
-                  </span>
-                  <span className="saved-actions">
-                    <button
-                      className="mini"
-                      title="Edit koneksi"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setEditConn(sc);
-                      }}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      className="mini danger"
-                      title="Hapus koneksi tersimpan"
-                      onClick={async (e) => {
-                        e.stopPropagation();
-                        if (await tauriConfirm(`Hapus koneksi tersimpan "${sc.name}"?`)) {
-                          useStore.getState().deleteSaved(sc.id);
-                        }
-                      }}
-                    >
-                      Hapus
-                    </button>
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      ) : (
-        <>
-          <Toolbar />
-          <div className="main">
-            <ObjectBrowser />
-            <div className="center" ref={centerRef} style={editorH ? ({ ["--editor-h" as any]: `${editorH}px` } as React.CSSProperties) : undefined}>
+      <Toolbar />
+      <div className="main">
+        <ObjectBrowser />
+        {connections.length === 0 ? (
+          <div className="welcome">
+            <h1>OpenSyog</h1>
+            <p>{t("welcomeSubtitle")}</p>
+            <p className="hint">Double-click a saved connection in the left sidebar to connect, or create a new one.</p>
+            <button
+              className="big primary"
+              onClick={() => {
+                setDialogInitialGroup(null);
+                setDialogOpen(true);
+              }}
+            >
+              {t("connNewTitle")}
+            </button>
+          </div>
+        ) : (
+            <div
+              className={"center" + (activeQTab?.kind ? " designer-full" : "")}
+              ref={centerRef}
+              style={editorH ? ({ ["--editor-h" as any]: `${editorH}px` } as React.CSSProperties) : undefined}
+            >
               <SqlEditor />
-              <div className="splitter-h" onMouseDown={startDrag} title="Tarik untuk ubah tinggi editor" />
+              {!activeQTab?.kind && (
+                <>
+              <div className="splitter-h" onMouseDown={startDrag} title={t("dragSplitterTip")} />
               <div className="bottom-tabs">
                 <span
                   className={"btab" + (bottomTab === "query" ? " active" : "")}
                   onClick={() => useStore.getState().setBottomTab("query")}
                 >
-                  Result
+                  {t("tabResult")}
                 </span>
                 <span
                   className={"btab" + (bottomTab === "messages" ? " active" : "")}
                   onClick={() => useStore.getState().setBottomTab("messages")}
                 >
-                  Messages
+                  {t("tabMessages")}
                 </span>
                 {tableData && (
                   <span
                     className={"btab" + (bottomTab === "table" ? " active" : "")}
                     onClick={() => useStore.getState().setBottomTab("table")}
                   >
-                    Table Data: {tableData.table}
+                    {t("tabTableData")}: {tableData.table}
                     <button
                       className="chip-x"
                       onClick={(e) => {
@@ -295,20 +306,20 @@ export default function App() {
                   className={"btab" + (bottomTab === "history" ? " active" : "")}
                   onClick={() => useStore.getState().setBottomTab("history")}
                 >
-                  History ({history.length})
+                  {t("tabHistory")} ({history.length})
                 </span>
                 {tableData && (
                   <span
                     className={"btab" + (bottomTab === "info" ? " active" : "")}
                     onClick={() => useStore.getState().setBottomTab("info")}
                   >
-                    ℹ Info
+                    ℹ {t("tabInfo")}
                   </span>
                 )}
               </div>
               {bottomTab === "messages" ? (
                 <pre className="messages-panel">
-                  {activeQTab?.running ? "⏳ Menjalankan…" : (queryMsg ?? "Belum ada pesan.")}
+                  {activeQTab?.running ? `⏳ ${t("runningQuery")}` : (queryMsg ?? t("noMessages"))}
                 </pre>
               ) : bottomTab === "info" && tableData ? (
                 <TableInfo tableData={tableData} />
@@ -317,22 +328,22 @@ export default function App() {
                   <div className="history-toolbar">
                     <input
                       className="history-search"
-                      placeholder="Cari di riwayat…"
+                      placeholder={t("searchHistoryPlaceholder")}
                       value={histFilter}
                       onChange={(e) => setHistFilter(e.target.value)}
                     />
                     {history.length > 0 && (
                       <button
                         className="mini"
-                        title="Bersihkan riwayat"
+                        title={t("clearHistoryTip")}
                         onClick={() => useStore.getState().clearHistory()}
                       >
-                        Bersihkan
+                        {t("clear")}
                       </button>
                     )}
                   </div>
                   {history.length === 0 && (
-                    <div className="muted">Belum ada query yang dijalankan.</div>
+                    <div className="muted">{t("noHistory")}</div>
                   )}
                   {history
                     .filter((h) => h.toLowerCase().includes(histFilter.toLowerCase()))
@@ -341,10 +352,10 @@ export default function App() {
                         <code>{h.length > 200 ? h.slice(0, 200) + "…" : h}</code>
                         <button
                           className="mini"
-                          title="Salin ke clipboard"
+                          title={t("copyClipboardTip")}
                           onClick={() => navigator.clipboard.writeText(h)}
                         >
-                          Copy
+                          {t("copy")}
                         </button>
                       </div>
                     ))}
@@ -378,7 +389,7 @@ export default function App() {
                 />
               ) : (
                 <div className="result-area">
-                  {activeQTab?.running && <div className="result-loading">⏳ Menjalankan query…</div>}
+                  {activeQTab?.running && <div className="result-loading">⏳ {t("runningQueryBanner")}</div>}
                   {activeQTab?.results && activeQTab.results.length > 1 && (
                     <div className="result-subtabs">
                       {activeQTab.results.map((r, i) => (
@@ -387,9 +398,9 @@ export default function App() {
                           className={"rtab" + (i === (activeQTab.activeResult ?? 0) ? " active" : "")}
                           onClick={() => useStore.getState().setActiveResult(activeQTab.id, i)}
                         >
-                          Result {i + 1}{" "}
+                          {t("tabResult")} {i + 1}{" "}
                           <span className="muted">
-                            ({r.is_select ? `${r.rows.length} baris` : `${r.rows_affected} aff`})
+                            ({r.is_select ? `${r.rows.length} ${t("rowsLabel")}` : `${r.rows_affected} ${t("affectedLabel")}`})
                           </span>
                         </span>
                       ))}
@@ -400,35 +411,46 @@ export default function App() {
                     onRefresh={
                       activeQTab
                         ? () => {
-                            const t = useStore.getState().queryTabs.find((x) => x.id === activeQTab.id);
-                            if (!t) return;
-                            if ((t.results?.length ?? 0) > 1) useStore.getState().runAllQueries(t.id);
-                            else useStore.getState().runQuery(t.id, t.lastSql);
+                            const tab = useStore.getState().queryTabs.find((x) => x.id === activeQTab.id);
+                            if (!tab) return;
+                            if ((tab.results?.length ?? 0) > 1) useStore.getState().runAllQueries(tab.id);
+                            else useStore.getState().runQuery(tab.id, tab.lastSql);
                           }
                         : undefined
                     }
                   />
                 </div>
               )}
+                </>
+              )}
             </div>
-          </div>
-          <div className="statusbar">
-            <span>{activeConn?.name}</span>
-            <span>{activeConn?.activeDatabase ?? "-"}</span>
-            <span className="spacer" />
-            <span>{statusMessage}</span>
-            <span>{activeConn?.version}</span>
-          </div>
-        </>
-      )}
+        )}
+      </div>
+      <div className="statusbar">
+        <span>{activeConn?.name ?? t("tbNoActiveConn")}</span>
+        <span>{activeConn?.activeDatabase ?? "-"}</span>
+        <span className="spacer" />
+        <span>{statusMessage}</span>
+        <span>{activeConn?.version ?? ""}</span>
+      </div>
 
-      {dialogOpen && <ConnectionDialog onClose={() => setDialogOpen(false)} />}
+      {dialogOpen && (
+        <ConnectionDialog
+          initialGroup={dialogInitialGroup}
+          onClose={() => {
+            setDialogOpen(false);
+            setDialogInitialGroup(null);
+          }}
+        />
+      )}
+      {configOpen && <ConfigDialog onClose={() => setConfigOpen(false)} />}
+      {needsLanguageSetup && <LanguageSetupModal />}
       {connectModal && (
         <div className="modal-backdrop" onClick={() => setConnectModal(false)}>
           <div className="modal connect-picker" onClick={(e) => e.stopPropagation()}>
-            <h2>Connect to Database</h2>
+            <h2>{t("connectToDb")}</h2>
             {savedList.length === 0 ? (
-              <p className="muted">Belum ada koneksi tersimpan.</p>
+              <p className="muted">{t("noSavedConnections")}</p>
             ) : (
               <div className="saved-list">
                 {savedList.map((sc) => (
@@ -441,6 +463,7 @@ export default function App() {
                     }}
                   >
                     <span className="conn-main">
+                      {sc.color ? <span className="conn-dot" style={{ background: sc.color }} /> : null}
                       {sc.db_type === "mysql" ? "🐬" : sc.db_type === "postgres" ? "🐘" : "🪶"}
                       <span className="conn-name" title={sc.name}>{sc.name}</span>
                       {sc.ssh && <span className="tag">SSH</span>}
@@ -448,14 +471,14 @@ export default function App() {
                     <span className="saved-actions">
                       <button
                         className="mini"
-                        title="Edit koneksi"
+                        title={t("editConnectionTip")}
                         onClick={(e) => {
                           e.stopPropagation();
                           setConnectModal(false);
                           setEditConn(sc);
                         }}
                       >
-                        Edit
+                        {t("edit")}
                       </button>
                     </span>
                     <span className="muted" title={`${sc.host}:${sc.port}`}>
@@ -467,7 +490,7 @@ export default function App() {
               </div>
             )}
             <div className="modal-actions">
-              <button onClick={() => setConnectModal(false)}>Cancel</button>
+              <button onClick={() => setConnectModal(false)}>{t("cancel")}</button>
               <button
                 className="primary"
                 onClick={() => {
@@ -475,7 +498,7 @@ export default function App() {
                   setDialogOpen(true);
                 }}
               >
-                + New Connection
+                + {t("connNewTitle")}
               </button>
             </div>
           </div>
@@ -490,13 +513,13 @@ export default function App() {
       {logOpen && (
         <div className="modal-backdrop" onClick={() => setLogOpen(false)}>
           <div className="modal log-viewer-modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Error Log</h2>
+            <h2>{t("errorLogTitle")}</h2>
             <p className="muted" style={{ fontSize: 12 }}>
-              Log juga tersimpan di file lokal: <code>%APPDATA%\OpenSyog\opensyog.log</code>
+              {t("errorLogPathHint")} <code>%APPDATA%\OpenSyog\opensyog.log</code>
             </p>
             <div className="log-viewer">
               {errorLog.length === 0 ? (
-                <p className="muted">Belum ada error yang tercatat.</p>
+                <p className="muted">{t("noErrorsLogged")}</p>
               ) : (
                 errorLog.map((line, i) => (
                   <div key={i} className="log-line">{line}</div>
@@ -504,8 +527,8 @@ export default function App() {
               )}
             </div>
             <div className="modal-actions">
-              <button onClick={() => useStore.getState().clearErrorLog()}>Clear Log</button>
-              <button className="primary" onClick={() => setLogOpen(false)}>Close</button>
+              <button onClick={() => useStore.getState().clearErrorLog()}>{t("clearLog")}</button>
+              <button className="primary" onClick={() => setLogOpen(false)}>{t("close")}</button>
             </div>
           </div>
         </div>
@@ -516,6 +539,15 @@ export default function App() {
       {objSearch && activeConnId && <ObjectSearch connId={activeConnId} onClose={() => setObjSearch(false)} />}
       {importDbeaver && <ImportDBeaver onClose={() => setImportDbeaver(false)} />}
       {aiOpen && <AiAssistant connId={activeConnId} onClose={() => setAiOpen(false)} />}
+      {schemaSyncOpen && <SchemaSyncDialog onClose={() => setSchemaSyncOpen(false)} />}
+      {sqlTransfer && (
+        <SqlBackupRestoreDialog
+          mode={sqlTransfer.mode}
+          connId={sqlTransfer.connId}
+          initialDb={sqlTransfer.db}
+          onClose={() => setSqlTransfer(null)}
+        />
+      )}
       {update && <UpdateDialog info={update} onClose={() => setUpdate(null)} />}
       {promptState && (
         <div className="modal-backdrop" onClick={() => useStore.getState().promptCancel()}>
@@ -532,8 +564,8 @@ export default function App() {
               }}
             />
             <div className="modal-actions">
-              <button onClick={() => useStore.getState().promptCancel()}>Batal</button>
-              <button className="primary" onClick={() => useStore.getState().promptSubmit()}>OK</button>
+              <button onClick={() => useStore.getState().promptCancel()}>{t("cancel")}</button>
+              <button className="primary" onClick={() => useStore.getState().promptSubmit()}>{t("ok")}</button>
             </div>
           </div>
         </div>

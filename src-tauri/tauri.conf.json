@@ -33,7 +33,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": {
+        "languages": ["English", "Indonesian"],
+        "displayLanguageSelector": true
+      }
+    }
   },
   "plugins": {
     "updater": {

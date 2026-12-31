@@ -1,16 +1,18 @@
 import { useState } from "react";
-import { useStore } from "../store";
+import { useStore, LiveConnInfo, SavedConnection } from "../store";
 import { insertAtCursor } from "../editorBridge";
 import { confirm as tauriConfirm, message } from "@tauri-apps/plugin-dialog";
 import ContextMenu, { MenuItem } from "./ContextMenu";
+import { ColumnIcon, DatabaseIcon, DbObjectIcon, FolderIcon, KeyIcon, ServerIcon } from "./DbIcons";
+import { useI18n } from "../i18n";
 
-const GROUPS: { key: keyof DbObjects; label: string; icon: string }[] = [
-  { key: "tables", label: "Tables", icon: "▤" },
-  { key: "views", label: "Views", icon: "◫" },
-  { key: "procedures", label: "Stored Procedures", icon: "⚙" },
-  { key: "functions", label: "Functions", icon: "ƒ" },
-  { key: "triggers", label: "Triggers", icon: "⚡" },
-  { key: "events", label: "Events", icon: "◷" },
+const GROUPS: { key: keyof DbObjects; label: string }[] = [
+  { key: "tables", label: "Tables" },
+  { key: "views", label: "Views" },
+  { key: "procedures", label: "Stored Procedures" },
+  { key: "functions", label: "Functions" },
+  { key: "triggers", label: "Triggers" },
+  { key: "events", label: "Events" },
 ];
 
 type DbObjects = {
@@ -26,16 +28,66 @@ type MenuTarget =
   | { kind: "db"; connId: string; db: string }
   | { kind: "table"; connId: string; db: string; table: string; objType: string }
   | { kind: "group"; connId: string; db: string; group: string }
-  | { kind: "server"; connId: string }
+  | { kind: "server"; connId: string; saved?: SavedConnection }
+  | { kind: "saved"; saved: SavedConnection }
+  | { kind: "collection"; name: string }
   | null;
 
 const notify = (m: string, kind: "error" | "warning" | "info" = "error") =>
   void message(m, { title: "OpenSyog", kind });
 
 export default function ObjectBrowser() {
-  const { connections, activeConnId, tableFilter, setTableFilter, tableData } = useStore();
+  const { t } = useI18n();
+  const { connections, savedList, activeConnId, tableFilter, setTableFilter, tableData } = useStore();
   const [menu, setMenu] = useState<MenuTarget>(null);
   const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
+  const [connectingId, setConnectingId] = useState<string | null>(null);
+  const [moveTarget, setMoveTarget] = useState<SavedConnection | null>(null);
+  const [newColName, setNewColName] = useState("");
+
+  const openSaved = async (sc: SavedConnection) => {
+    if (connectingId) return;
+    setConnectingId(sc.id);
+    try {
+      await useStore.getState().connectSaved(sc.id);
+    } catch (e: any) {
+      notify(String(e));
+    } finally {
+      setConnectingId(null);
+    }
+  };
+
+  const moveSavedToCollection = (sc: SavedConnection) => {
+    setNewColName(sc.group ?? "");
+    setMoveTarget(sc);
+  };
+
+  const applyMoveCollection = async (sc: SavedConnection, groupName: string | null) => {
+    const clean = groupName?.trim() || null;
+    await useStore.getState().saveConn({ ...sc, group: clean });
+    setMoveTarget(null);
+    setNewColName("");
+  };
+
+  const renameCollection = async (oldName: string) => {
+    const next = await useStore
+      .getState()
+      .askInput(`Rename collection "${oldName}" to:`, oldName);
+    if (!next || next.trim() === oldName) return;
+    const trimmed = next.trim();
+    const members = useStore.getState().savedList.filter((s) => (s.group ?? "").trim() === oldName);
+    for (const sc of members) {
+      await useStore.getState().saveConn({ ...sc, group: trimmed || null });
+    }
+  };
+
+  const ungroupCollection = async (groupName: string) => {
+    if (!(await tauriConfirm(`Remove collection "${groupName}"? Connections will stay ungrouped.`))) return;
+    const members = useStore.getState().savedList.filter((s) => (s.group ?? "").trim() === groupName);
+    for (const sc of members) {
+      await useStore.getState().saveConn({ ...sc, group: null });
+    }
+  };
 
   /** buka tab Manage Table / Schema Designer (seperti tab query) */
   const openDesigner = (cid: string, db: string, table: string | null, kind: "table-designer" | "schema-designer" = "table-designer") =>
@@ -156,9 +208,9 @@ export default function ObjectBrowser() {
   };
 
   const serverMenu = (target: Extract<MenuTarget, { kind: "server" }>): MenuItem[] => {
-    const { connId } = target;
+    const { connId, saved } = target;
     const c = useStore.getState().connections.find((x) => x.id === connId);
-    return [
+    const items: MenuItem[] = [
       {
         label: "New Query Tab",
         onClick: () => useStore.getState().newQueryTab(connId),
@@ -175,6 +227,21 @@ export default function ObjectBrowser() {
         onClick: () => useStore.getState().setActiveConn(connId),
       },
       { separator: true, label: "" },
+    ];
+    if (saved) {
+      items.push(
+        {
+          label: "Edit Connection…",
+          onClick: () => window.dispatchEvent(new CustomEvent("opensyog:edit-connection", { detail: saved })),
+        },
+        {
+          label: "Move to Collection…",
+          onClick: () => void moveSavedToCollection(saved),
+        },
+        { separator: true, label: "" }
+      );
+    }
+    items.push(
       {
         label: "Copy Name",
         onClick: () => navigator.clipboard.writeText(c?.name ?? ""),
@@ -182,9 +249,55 @@ export default function ObjectBrowser() {
       {
         label: "Disconnect",
         onClick: () => useStore.getState().closeConn(connId),
+      }
+    );
+    return items;
+  };
+
+  const savedMenu = (target: Extract<MenuTarget, { kind: "saved" }>): MenuItem[] => {
+    const { saved } = target;
+    return [
+      {
+        label: "Open Connection",
+        onClick: () => void openSaved(saved),
+      },
+      { separator: true, label: "" },
+      {
+        label: "Edit Connection…",
+        onClick: () => window.dispatchEvent(new CustomEvent("opensyog:edit-connection", { detail: saved })),
+      },
+      {
+        label: "Move to Collection…",
+        onClick: () => void moveSavedToCollection(saved),
+      },
+      { separator: true, label: "" },
+      {
+        label: "Delete Connection",
+        onClick: async () => {
+          if (await tauriConfirm(t("confirmDeleteConn", { name: saved.name }))) {
+            await useStore.getState().deleteSaved(saved.id);
+          }
+        },
       },
     ];
   };
+
+  const collectionMenu = (target: Extract<MenuTarget, { kind: "collection" }>): MenuItem[] => [
+    {
+      label: `New Connection in "${target.name}"…`,
+      onClick: () =>
+        window.dispatchEvent(new CustomEvent("opensyog:new-connection", { detail: { group: target.name } })),
+    },
+    { separator: true, label: "" },
+    {
+      label: "Rename Collection…",
+      onClick: () => void renameCollection(target.name),
+    },
+    {
+      label: "Ungroup Collection",
+      onClick: () => void ungroupCollection(target.name),
+    },
+  ];
 
   const dbMenu = (target: Extract<MenuTarget, { kind: "db" }>): MenuItem[] => {
     const { connId, db } = target;
@@ -207,7 +320,7 @@ export default function ObjectBrowser() {
       {
         label: "Create Database…",
         onClick: async () => {
-          const name = await useStore.getState().askInput("Nama database baru:");
+          const name = await useStore.getState().askInput(t("promptNewDb"));
           if (name)
             runSql(
               connId,
@@ -216,8 +329,26 @@ export default function ObjectBrowser() {
         },
       },
       {
-        label: "Copy Database ke…",
+        label: t("obCopyDbTo"),
         onClick: () => useStore.getState().openCopyDialog(connId, db),
+      },
+      {
+        label: "Backup Database as SQL Dump…",
+        onClick: () =>
+          window.dispatchEvent(
+            new CustomEvent("opensyog:backup-db", { detail: { connId, db } })
+          ),
+      },
+      {
+        label: "Import / Execute SQL File…",
+        onClick: () =>
+          window.dispatchEvent(
+            new CustomEvent("opensyog:import-sql", { detail: { connId, db } })
+          ),
+      },
+      {
+        label: "Schema Synchronization Tool…",
+        onClick: () => window.dispatchEvent(new CustomEvent("opensyog:schema-sync")),
       },
       {
         label: "Alter Database…",
@@ -226,11 +357,7 @@ export default function ObjectBrowser() {
       {
         label: "Drop Database",
         onClick: async () => {
-          if (
-            await confirm(
-              `Yakin hapus database ${db} beserta SELURUH isinya? Tidak bisa dibatalkan!`
-            )
-          )
+          if (await confirm(t("obConfirmDropDb", { db })))
             runSql(connId, `DROP DATABASE ${q(db)}`, db);
         },
       },
@@ -282,7 +409,7 @@ export default function ObjectBrowser() {
         },
       },
       {
-        label: "Copy Table ke…",
+        label: t("obCopyTableTo"),
         onClick: () => useStore.getState().openCopyDialog(connId, db, table),
       },
       {
@@ -300,10 +427,10 @@ export default function ObjectBrowser() {
     if (canSelect) {
       items.push(
         { separator: true, label: "" },
-        { label: "👁 Lihat 100 teratas", onClick: () => runInNewTab(`SELECT * FROM ${fq} LIMIT 100;`) },
-        { label: "🔢 Hitung baris", onClick: () => runInNewTab(`SELECT COUNT(*) AS jumlah FROM ${fq};`) },
+        { label: `👁 ${t("obTop100")}`, onClick: () => runInNewTab(`SELECT * FROM ${fq} LIMIT 100;`) },
+        { label: `🔢 ${t("obCountRows")}`, onClick: () => runInNewTab(`SELECT COUNT(*) AS count FROM ${fq};`) },
         {
-          label: "📋 Salin SELECT berkolom",
+          label: `📋 ${t("obCopySelectCols")}`,
           onClick: async () => {
             let cols: string[] =
               c?.schema?.find((s) => s.table.toLowerCase() === table.toLowerCase())?.columns.map((x) => x.name) ?? [];
@@ -363,7 +490,7 @@ export default function ObjectBrowser() {
         {
           label: "Rename Table…",
           onClick: async () => {
-            const name = await useStore.getState().askInput(`Rename ${table} menjadi:`);
+            const name = await useStore.getState().askInput(t("obRenamePrompt", { table }));
             if (name)
               runSql(
                 connId,
@@ -375,7 +502,7 @@ export default function ObjectBrowser() {
         {
           label: "Duplicate Table…",
           onClick: async () => {
-            const name = await useStore.getState().askInput(`Duplikat ${table} menjadi:`, `${table}_copy`);
+            const name = await useStore.getState().askInput(t("obDuplicatePrompt", { table }), `${table}_copy`);
             if (!name) return;
             const nq = isMysql ? `\`${name}\`` : `"${name}"`;
             if (isMysql) {
@@ -389,14 +516,14 @@ export default function ObjectBrowser() {
         {
           label: "Truncate Table",
           onClick: async () => {
-            if (await confirm(`Kosongkan semua data di ${table}?`))
+            if (await confirm(t("obConfirmTruncate", { table })))
               runSql(connId, `TRUNCATE TABLE ${fq}`, db);
           },
         },
         {
           label: "Drop Table",
           onClick: async () => {
-            if (await confirm(`Hapus tabel ${table}? Struktur & data hilang!`))
+            if (await confirm(t("obConfirmDropTable", { table })))
               runSql(connId, `DROP TABLE ${fq}`, db);
           },
         }
@@ -432,7 +559,7 @@ export default function ObjectBrowser() {
         {
           label: `Drop ${typeLabel}`,
           onClick: async () => {
-            if (await confirm(`Hapus ${typeLabel} ${table}?`))
+            if (await confirm(t("obConfirmDropObj", { type: typeLabel, table })))
               runSql(connId, `DROP ${typeKw} ${fq}`, db);
           },
         }
@@ -449,7 +576,7 @@ export default function ObjectBrowser() {
       {
         label: "Copy as INSERT…",
         onClick: async () => {
-          const cols = await useStore.getState().askInput("Kolom (koma) atau kosong utk semua:");
+          const cols = await useStore.getState().askInput(t("obCopyInsertPrompt"));
           const cstr = cols ? ` (${cols})` : "";
           navigator.clipboard.writeText(
             `INSERT INTO ${fq}${cstr} VALUES ();`
@@ -463,7 +590,7 @@ export default function ObjectBrowser() {
           const { save } = await import("@tauri-apps/plugin-dialog");
           const { invoke } = await import("@tauri-apps/api/core");
           const path = await save({
-            title: `Dump ${table} ke file SQL`,
+            title: t("obDumpTitle", { table }),
             defaultPath: `${db}_${table}.sql`,
             filters: [{ name: "SQL", extensions: ["sql"] }],
           });
@@ -477,9 +604,9 @@ export default function ObjectBrowser() {
             });
             useStore
               .getState()
-              .setStatus(`Dump ${table}: ${n} baris → ${path}`);
+              .setStatus(`Dump ${table}: ${n} ${t("rowsLabel")} → ${path}`);
           } catch (e: any) {
-            notify(`Dump gagal: ${e}`);
+            notify(`${t("obDumpFailed")}: ${e}`);
           }
         },
       },
@@ -489,16 +616,12 @@ export default function ObjectBrowser() {
           const { open } = await import("@tauri-apps/plugin-dialog");
           const { invoke } = await import("@tauri-apps/api/core");
           const path = await open({
-            title: `Import CSV ke ${table}`,
+            title: t("obImportCsvTitle", { table }),
             filters: [{ name: "CSV", extensions: ["csv", "txt"] }],
             multiple: false,
           });
           if (!path || typeof path !== "string") return;
-          if (
-            !(await confirm(
-              `Insert semua baris CSV ke ${fq}? Header CSV harus sama dengan kolom tabel.`
-            ))
-          )
+          if (!(await confirm(t("obImportCsvConfirm", { target: fq }))))
             return;
           try {
             const n = await invoke<number>("import_csv", {
@@ -507,11 +630,11 @@ export default function ObjectBrowser() {
               table,
               path,
             });
-            useStore.getState().setStatus(`Import CSV: ${n} baris → ${fq}`);
+            useStore.getState().setStatus(`Import CSV: ${n} ${t("rowsLabel")} → ${fq}`);
             useStore.getState().refreshConn(connId);
             useStore.getState().selectDatabase(connId, db);
           } catch (e: any) {
-            notify(`Import gagal: ${e}`);
+            notify(`${t("obImportFailed")}: ${e}`);
           }
         },
       },
@@ -522,63 +645,102 @@ export default function ObjectBrowser() {
     return items;
   };
 
-  return (
-    <div className="object-browser">
-      <div className="ob-header">
-        <input
-          className="table-search"
-          placeholder="Cari database / tabel…"
-          value={tableFilter}
-          onChange={(e) => setTableFilter(e.target.value)}
-          title="Filter daftar database dan object (tabel/view) di tree"
-        />
-        {tableFilter && (
+  const liveBySavedId = new Map<string, LiveConnInfo>();
+  for (const c of connections) {
+    if (c.savedId) liveBySavedId.set(c.savedId, c);
+  }
+  const adhocConns = connections.filter((c) => !c.savedId || !savedList.some((s) => s.id === c.savedId));
+
+  // Build collections map + ungrouped list
+  const collectionMap = new Map<string, SavedConnection[]>();
+  const ungroupedSaved: SavedConnection[] = [];
+  for (const sc of savedList) {
+    const g = (sc.group ?? "").trim();
+    if (g) {
+      const arr = collectionMap.get(g) ?? [];
+      arr.push(sc);
+      collectionMap.set(g, arr);
+    } else {
+      ungroupedSaved.push(sc);
+    }
+  }
+  const sortedCollections = Array.from(collectionMap.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+
+  const savedMatchesFilter = (sc: SavedConnection, live?: LiveConnInfo) => {
+    if (!f) return true;
+    if (sc.name.toLowerCase().includes(f)) return true;
+    if ((sc.group ?? "").toLowerCase().includes(f)) return true;
+    if (live) {
+      if (live.databases.some((db) => dbMatches(db))) return true;
+      if (live.objects && GROUPS.some((g) => live.objects![g.key].some((n) => n.toLowerCase().includes(f)))) return true;
+    }
+    return false;
+  };
+
+  const renderLiveServer = (c: LiveConnInfo, saved?: SavedConnection) => {
+    const srvKey = `srv:${c.id}`;
+    const srvOpen = f ? true : isOpen(srvKey, true);
+    return (
+      <div key={c.id} className="ob-conn">
+        <div
+          className={"ob-node server" + (c.id === activeConnId ? " active" : "")}
+          style={c.color ? { boxShadow: `inset 3px 0 0 ${c.color}` } : undefined}
+          onClick={() => useStore.getState().setActiveConn(c.id)}
+          onDoubleClick={() => toggle(srvKey, true)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setMenuPos({ x: e.clientX, y: e.clientY });
+            setMenu({ kind: "server", connId: c.id, saved });
+          }}
+        >
+          <span
+            className="ob-tri"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggle(srvKey, true);
+            }}
+          >
+            {srvOpen ? "▾" : "▸"}
+          </span>
+          <ServerIcon size={14} style={c.color ? { color: c.color } : undefined} />
+          <span className="ob-label">{c.name}</span>
           <button
-            className="search-clear"
-            title="Bersihkan pencarian"
-            onClick={() => setTableFilter("")}
+            type="button"
+            className="ob-srv-close"
+            title={t("menuDisconnect")}
+            aria-label={t("menuDisconnect")}
+            onClick={(e) => {
+              e.stopPropagation();
+              useStore.getState().closeConn(c.id);
+            }}
           >
             ×
           </button>
-        )}
-      </div>
-      <div className="ob-tree">
-        {connections.map((c) => (
-          <div key={c.id} className="ob-conn">
-            <div
-              className={"ob-node server" + (c.id === activeConnId ? " active" : "")}
-              onClick={() => useStore.getState().setActiveConn(c.id)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setMenuPos({ x: e.clientX, y: e.clientY });
-                setMenu({ kind: "server", connId: c.id });
-              }}
-            >
-              {c.color ? <span className="conn-dot" style={{ background: c.color }} /> : null}{c.dbType === "mysql" ? "🐬" : c.dbType === "postgres" ? "🐘" : "🪶"} {c.name}
-            </div>
-            {c.id === activeConnId && (
-              <div className="ob-children">
-                {c.databases
-                  .filter(
-                    (db) =>
-                      dbMatches(db) ||
-                      (db === c.activeDatabase &&
-                        !!c.objects &&
-                        GROUPS.some((g) =>
-                          c.objects![g.key].some((n) =>
-                            n.toLowerCase().includes(f)
-                          )
-                        ))
-                  )
-                  .map((db) => {
-                  const dbKey = `db:${c.id}:${db}`;
-                  const dbOpen = f ? true : isOpen(dbKey, db === c.activeDatabase);
-                  return (
+        </div>
+        {srvOpen && (
+          <div className="ob-children">
+            {c.databases
+              .filter(
+                (db) =>
+                  dbMatches(db) ||
+                  (db === c.activeDatabase &&
+                    !!c.objects &&
+                    GROUPS.some((g) =>
+                      c.objects![g.key].some((n) => n.toLowerCase().includes(f))
+                    ))
+              )
+              .map((db) => {
+                const dbKey = `db:${c.id}:${db}`;
+                const dbOpen = f ? true : isOpen(dbKey, db === c.activeDatabase);
+                return (
                   <div key={db}>
                     <div
                       className={"ob-node db" + (db === c.activeDatabase ? " active" : "")}
-                      onClick={() => useStore.getState().selectDatabase(c.id, db)}
+                      onClick={() => {
+                        if (c.id !== activeConnId) useStore.getState().setActiveConn(c.id);
+                        useStore.getState().selectDatabase(c.id, db);
+                      }}
                       onDoubleClick={() => insertToQuery(db + " ")}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -593,20 +755,22 @@ export default function ObjectBrowser() {
                           e.stopPropagation();
                           const willOpen = !dbOpen;
                           toggle(dbKey, db === c.activeDatabase);
-                          if (willOpen && db !== c.activeDatabase)
+                          if (willOpen && db !== c.activeDatabase) {
+                            if (c.id !== activeConnId) useStore.getState().setActiveConn(c.id);
                             useStore.getState().selectDatabase(c.id, db);
+                          }
                         }}
                       >
                         {dbOpen ? "▾" : "▸"}
                       </span>
-                      ▭ {db}
+                      <DatabaseIcon size={14} />
+                      <span className="ob-label">{db}</span>
                     </div>
                     {dbOpen && db === c.activeDatabase && c.objects && (
                       <div className="ob-children">
                         {GROUPS.map((g) => {
                           const items = c.objects![g.key].filter(
-                            (n) =>
-                              !f || dbMatches(db) || n.toLowerCase().includes(f)
+                            (n) => !f || dbMatches(db) || n.toLowerCase().includes(f)
                           );
                           const grpKey = `grp:${c.id}:${db}:${g.key}`;
                           const grpOpen = f ? true : isOpen(grpKey, true);
@@ -623,76 +787,98 @@ export default function ObjectBrowser() {
                                   setMenu({ kind: "group", connId: c.id, db, group: g.key });
                                 }}
                               >
-                                <span className="ob-tri" onClick={(e) => { e.stopPropagation(); toggle(grpKey, true); }}>
+                                <span
+                                  className="ob-tri"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggle(grpKey, true);
+                                  }}
+                                >
                                   {grpOpen ? "▾" : "▸"}
                                 </span>
-                                {g.icon} {g.label} ({c.objects![g.key].length})
+                                <DbObjectIcon kind={g.key} size={13} />
+                                <span className="ob-label">{g.label}</span>
+                                <span className="ob-count">{c.objects![g.key].length}</span>
                               </div>
                               {grpOpen && (
-                              <div className="ob-children">
-                                {items.map((name) => {
-                                  const tblKey = `tbl:${c.id}:${db}:${name}`;
-                                  const isActiveTbl =
-                                    !!tableData &&
-                                    tableData.connId === c.id &&
-                                    tableData.database === db &&
-                                    tableData.table === name;
-                                  const tblOpen = hasCols && (f ? false : isOpen(tblKey, false));
-                                  const cols = tblOpen
-                                    ? c.schema?.find((s) => s.table === name)?.columns ?? []
-                                    : [];
-                                  return (
-                                  <div key={name}>
-                                  <div
-                                    className={"ob-node leaf" + (isActiveTbl ? " active-table" : "")}
-                                    onClick={() =>
-                                      hasCols
-                                        ? useStore.getState().selectTable(c.id, name)
-                                        : undefined
-                                    }
-                                    onDoubleClick={() => insertToQuery(name + " ")}
-                                    onContextMenu={(e) => {
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      setMenuPos({ x: e.clientX, y: e.clientY });
-                                      setMenu({
-                                        kind: "table",
-                                        connId: c.id,
-                                        db,
-                                        table: name,
-                                        objType: g.key,
-                                      });
-                                    }}
-                                  >
-                                    {hasCols ? (
-                                      <span className="ob-tri" onClick={(e) => { e.stopPropagation(); toggle(tblKey, false); }}>
-                                        {tblOpen ? "▾" : "▸"}
-                                      </span>
-                                    ) : (
-                                      <span className="ob-tri ob-tri-empty" />
-                                    )}
-                                    {g.icon} {name}
-                                  </div>
-                                  {tblOpen && (
-                                    <div className="ob-children ob-cols">
-                                      {cols.length === 0 && (
-                                        <div className="ob-node col muted">
-                                          <span className="ob-tri ob-tri-empty" />(tak ada info kolom)
+                                <div className="ob-children">
+                                  {items.map((name) => {
+                                    const tblKey = `tbl:${c.id}:${db}:${name}`;
+                                    const isActiveTbl =
+                                      !!tableData &&
+                                      tableData.connId === c.id &&
+                                      tableData.database === db &&
+                                      tableData.table === name;
+                                    const tblOpen = hasCols && (f ? false : isOpen(tblKey, false));
+                                    const cols = tblOpen
+                                      ? c.schema?.find((s) => s.table === name)?.columns ?? []
+                                      : [];
+                                    return (
+                                      <div key={name}>
+                                        <div
+                                          className={"ob-node leaf" + (isActiveTbl ? " active-table" : "")}
+                                          onClick={() => {
+                                            if (!hasCols) return;
+                                            if (c.id !== activeConnId) useStore.getState().setActiveConn(c.id);
+                                            useStore.getState().selectTable(c.id, name);
+                                          }}
+                                          onDoubleClick={() => insertToQuery(name + " ")}
+                                          onContextMenu={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setMenuPos({ x: e.clientX, y: e.clientY });
+                                            setMenu({
+                                              kind: "table",
+                                              connId: c.id,
+                                              db,
+                                              table: name,
+                                              objType: g.key,
+                                            });
+                                          }}
+                                        >
+                                          {hasCols ? (
+                                            <span
+                                              className="ob-tri"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                toggle(tblKey, false);
+                                              }}
+                                            >
+                                              {tblOpen ? "▾" : "▸"}
+                                            </span>
+                                          ) : (
+                                            <span className="ob-tri ob-tri-empty" />
+                                          )}
+                                          <DbObjectIcon kind={g.key} size={14} />
+                                          <span className="ob-label">{name}</span>
                                         </div>
-                                      )}
-                                      {cols.map((col) => (
-                                        <div key={col.name} className="ob-node col" title={col.data_type} onDoubleClick={() => insertToQuery(col.name + " ")}>
-                                          <span className="ob-tri ob-tri-empty" />
-                                          {col.key === "PRI" ? "🔑" : "•"} {col.name}{" "}
-                                          <span className="col-type">{col.data_type}</span>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  )}
-                                  </div>
-                                  );
-                                })}
-                              </div>
+                                        {tblOpen && (
+                                          <div className="ob-children ob-cols">
+                                            {cols.length === 0 && (
+                                              <div className="ob-node col muted">
+                                                <span className="ob-tri ob-tri-empty" />
+                                                {t("obNoColumns")}
+                                              </div>
+                                            )}
+                                            {cols.map((col) => (
+                                              <div
+                                                key={col.name}
+                                                className="ob-node col"
+                                                title={col.data_type}
+                                                onDoubleClick={() => insertToQuery(col.name + " ")}
+                                              >
+                                                <span className="ob-tri ob-tri-empty" />
+                                                {col.key === "PRI" ? <KeyIcon size={12} /> : <ColumnIcon size={12} />}
+                                                <span className="ob-label">{col.name}</span>
+                                                <span className="col-type">{col.data_type}</span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
                               )}
                             </div>
                           );
@@ -700,12 +886,116 @@ export default function ObjectBrowser() {
                       </div>
                     )}
                   </div>
-                    );
-                  })}
-              </div>
-            )}
+                );
+              })}
           </div>
-        ))}
+        )}
+      </div>
+    );
+  };
+
+  const renderSavedItem = (sc: SavedConnection) => {
+    const live = liveBySavedId.get(sc.id);
+    if (live) return renderLiveServer(live, sc);
+    const isConnecting = connectingId === sc.id;
+    return (
+      <div key={sc.id} className="ob-conn">
+        <div
+          className="ob-node server offline"
+          style={sc.color ? { boxShadow: `inset 3px 0 0 ${sc.color}` } : undefined}
+          title={`${sc.host}:${sc.port} — Double-click to connect`}
+          onDoubleClick={() => void openSaved(sc)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setMenuPos({ x: e.clientX, y: e.clientY });
+            setMenu({ kind: "saved", saved: sc });
+          }}
+        >
+          <span
+            className="ob-tri"
+            title="Connect"
+            onClick={(e) => {
+              e.stopPropagation();
+              void openSaved(sc);
+            }}
+          >
+            ▸
+          </span>
+          <ServerIcon size={14} className="ob-ic-offline" />
+          <span className="ob-label">{sc.name}</span>
+          {isConnecting && <span className="ob-count">…</span>}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="object-browser">
+      <div className="ob-header">
+        <input
+          className="table-search"
+          placeholder={t("obSearchPlaceholder")}
+          value={tableFilter}
+          onChange={(e) => setTableFilter(e.target.value)}
+          title={t("obSearchTip")}
+        />
+        {tableFilter && (
+          <button
+            className="search-clear"
+            title={t("obClearSearch")}
+            onClick={() => setTableFilter("")}
+          >
+            ×
+          </button>
+        )}
+      </div>
+      <div className="ob-tree">
+        {/* Collections (folders) */}
+        {sortedCollections.map(([groupName, items]) => {
+          const visible = items.filter((sc) => savedMatchesFilter(sc, liveBySavedId.get(sc.id)));
+          if (f && visible.length === 0) return null;
+          const colKey = `col:${groupName}`;
+          const colOpen = f ? true : isOpen(colKey, true);
+          return (
+            <div key={groupName} className="ob-collection">
+              <div
+                className="ob-node collection"
+                onClick={() => toggle(colKey, true)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setMenuPos({ x: e.clientX, y: e.clientY });
+                  setMenu({ kind: "collection", name: groupName });
+                }}
+              >
+                <span className="ob-tri">{colOpen ? "▾" : "▸"}</span>
+                <FolderIcon size={14} open={colOpen} />
+                <span className="ob-label">{groupName}</span>
+                <span className="ob-count">{items.length}</span>
+              </div>
+              {colOpen && (
+                <div className="ob-children">
+                  {visible.map(renderSavedItem)}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {/* Ungrouped saved connections */}
+        {ungroupedSaved
+          .filter((sc) => savedMatchesFilter(sc, liveBySavedId.get(sc.id)))
+          .map(renderSavedItem)}
+
+        {/* Ad-hoc live connections (not in savedList) */}
+        {adhocConns.map((c) => renderLiveServer(c))}
+
+        {savedList.length === 0 && connections.length === 0 && (
+          <div className="ob-empty">
+            No saved connections yet. Click <strong>New</strong> above to add one.
+          </div>
+        )}
       </div>
 
       {menu && (
@@ -717,12 +1007,106 @@ export default function ObjectBrowser() {
               ? dbMenu(menu)
               : menu.kind === "server"
                 ? serverMenu(menu)
-                : menu.kind === "group"
-                  ? groupMenu(menu)
-                  : tableMenu(menu)
+                : menu.kind === "saved"
+                  ? savedMenu(menu)
+                  : menu.kind === "collection"
+                    ? collectionMenu(menu)
+                    : menu.kind === "group"
+                      ? groupMenu(menu)
+                      : tableMenu(menu)
           }
           onClose={() => setMenu(null)}
         />
+      )}
+
+      {moveTarget && (
+        <div className="modal-backdrop">
+          <div className="modal cfg-modal">
+            <div className="cd-stripe" />
+            <div className="cd-header">
+              <div className="cd-header-main">
+                <h2>Move to Collection</h2>
+                <p className="cd-subtitle">Choose an existing collection or type a new name for "{moveTarget.name}".</p>
+              </div>
+              <button
+                type="button"
+                className="cd-close"
+                onClick={() => setMoveTarget(null)}
+                aria-label={t("close")}
+              >
+                ×
+              </button>
+            </div>
+            <div className="cfg-body">
+              {sortedCollections.length > 0 && (
+                <div className="cfg-section">
+                  <div className="cfg-section-title">Existing Collections</div>
+                  <div className="cfg-lang-grid">
+                    {sortedCollections.map(([gName, items]) => {
+                      const active = (moveTarget.group ?? "").trim() === gName;
+                      return (
+                        <button
+                          key={gName}
+                          type="button"
+                          className={"cfg-choice-card" + (active ? " active" : "")}
+                          onClick={() => void applyMoveCollection(moveTarget, gName)}
+                        >
+                          <FolderIcon size={16} open={active} />
+                          <span className="cfg-choice-meta">
+                            <span className="cfg-choice-title">{gName}</span>
+                            <span className="cfg-choice-desc">{items.length} connection(s)</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      className={"cfg-choice-card" + (!(moveTarget.group ?? "").trim() ? " active" : "")}
+                      onClick={() => void applyMoveCollection(moveTarget, null)}
+                    >
+                      <span className="cfg-choice-code">—</span>
+                      <span className="cfg-choice-meta">
+                        <span className="cfg-choice-title">Ungrouped</span>
+                        <span className="cfg-choice-desc">Show at root level</span>
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <label className="cd-field">
+                <span className="cd-label">Or create / enter collection name</span>
+                <input
+                  type="text"
+                  autoFocus
+                  value={newColName}
+                  onChange={(e) => setNewColName(e.target.value)}
+                  placeholder="e.g. Office, Project, Freelance"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void applyMoveCollection(moveTarget, newColName);
+                    }
+                  }}
+                />
+              </label>
+            </div>
+            <div className="cd-footer">
+              <button type="button" className="cd-btn-ghost" onClick={() => setMoveTarget(null)}>
+                {t("cancel")}
+              </button>
+              <div className="cd-footer-right">
+                <button
+                  type="button"
+                  className="cd-btn-primary"
+                  onClick={() => void applyMoveCollection(moveTarget, newColName)}
+                >
+                  {t("save")}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

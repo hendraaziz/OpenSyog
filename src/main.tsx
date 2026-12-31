@@ -13,12 +13,14 @@ if (prevSession && (prevSession.tabs.length > 0 || prevSession.history.length > 
   useStore.setState({
     queryTabs: prevSession.tabs.map((t) => ({
       id: crypto.randomUUID(),
-      // koneksi akan direconnect manual oleh user; null utk sementara
+      // koneksi akan direconnect otomatis / manual; kosong utk sementara
       connId: "",
       title: t.title,
       text: t.text,
       result: null,
       connName: t.connName,
+      savedId: t.savedId ?? null,
+      wasActive: Boolean(t.active),
     })) as any,
     activeQueryTabId: null,
     history: prevSession.history,

@@ -3,7 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { save, confirm as tauriConfirm, message } from "@tauri-apps/plugin-dialog";
 import { writeTextFile, writeFile } from "@tauri-apps/plugin-fs";
 import ContextMenu, { MenuItem } from "./ContextMenu";
+import { DuplicateIcon, TrashIcon } from "./DbIcons";
 import { useStore, QueryResult, TableSchema } from "../store";
+import { useI18n } from "../i18n";
 
 interface EditState {
   rowIdx: number;
@@ -34,6 +36,7 @@ const notify = (m: string, kind: "error" | "warning" | "info" = "error") =>
   void message(m, { title: "OpenSyog", kind });
 
 export default function DataGrid(props: Props) {
+  const { t } = useI18n();
   const tab = useStore((s) => s.queryTabs.find((t) => t.id === s.activeQueryTabId));
   const conn = useStore((s) => s.connections.find((c) => c.id === s.activeConnId));
   const activeConnId = useStore((s) => s.activeConnId);
@@ -68,6 +71,8 @@ export default function DataGrid(props: Props) {
   const [buf, setBuf] = useState<{ row: number; changes: Record<number, string | null> } | null>(null);
   const [saving, setSaving] = useState(false);
   const draggingRef = useRef(false);
+  const lastCheckedViewIdxRef = useRef<number | null>(null);
+  const lastSelectionKindRef = useRef<"cell" | "row">("cell");
   // hasil yang dihasilkan oleh simpan-edit grid ini sendiri (jangan reset sort/filter/seleksi)
   const selfResultRef = useRef<any>(null);
   type PCell = { set: boolean; value: string | null };
@@ -107,6 +112,7 @@ export default function DataGrid(props: Props) {
     // perubahan berasal dari simpan edit di grid ini: pertahankan sort/filter/seleksi
     if (cur !== null && cur === selfResultRef.current) return;
     setSelected(new Set());
+    lastCheckedViewIdxRef.current = null;
     setEdit(null);
     setSort(null);
     setFilters([]);
@@ -128,6 +134,13 @@ export default function DataGrid(props: Props) {
     (result?.columns_meta ?? []).map((m) => m.table + "." + m.column).join("\u0001"),
     tab?.connId,
   ]);
+
+  // Reset dragging state even if mouseup occurs outside the grid
+  useEffect(() => {
+    const onUp = () => { draggingRef.current = false; };
+    window.addEventListener("mouseup", onUp);
+    return () => window.removeEventListener("mouseup", onUp);
+  }, []);
 
   // deteksi kolom PK utk UPDATE/DELETE
   useEffect(() => {
@@ -248,7 +261,7 @@ export default function DataGrid(props: Props) {
 
   const deleteRows = async (idxs: number[]) => {
     if (!result || !editable || idxs.length === 0) return;
-    if (!(await tauriConfirm(`Hapus ${idxs.length} baris dari tabel?`))) return;
+    if (!(await tauriConfirm(t("dgConfirmDeleteRows", { n: String(idxs.length) })))) return;
     for (const i of idxs) {
       const sql = `DELETE FROM ${quote(String(props.database))}.${quote(String(props.tableName))} WHERE ${whereForRow(result.rows[i])}`;
       try {
@@ -406,7 +419,7 @@ export default function DataGrid(props: Props) {
 
   // ================= render =================
   if (!result)
-    return <div className="data-grid empty">Jalankan query (F9) atau pilih tabel.</div>;
+    return <div className="data-grid empty">{t("dgEmpty")}</div>;
 
   if (!result.is_select) {
     const qErr = useStore.getState().queryError;
@@ -469,15 +482,34 @@ export default function DataGrid(props: Props) {
   result.rows.forEach((r, i) => origIdxOf.set(r, i));
   const allChecked = viewRows.length > 0 && viewRows.every((r) => selected.has(origIdxOf.get(r) ?? -1));
   const toggleAll = () => {
+    lastCheckedViewIdxRef.current = null;
+    lastSelectionKindRef.current = "row";
     setSelected(allChecked ? new Set() : new Set(viewRows.map((r) => origIdxOf.get(r) as number)));
   };
-  const toggleRow = (oi: number) => {
+  const toggleRow = (oi: number, viewIdx: number, shiftKey: boolean) => {
+    const anchor = lastCheckedViewIdxRef.current;
+    lastSelectionKindRef.current = "row";
+    lastCheckedViewIdxRef.current = viewIdx;
     setSelected((s) => {
       const n = new Set(s);
-      if (n.has(oi)) n.delete(oi);
-      else n.add(oi);
+      const willCheck = !n.has(oi);
+      if (shiftKey && anchor !== null) {
+        const lo = Math.min(anchor, viewIdx);
+        const hi = Math.max(anchor, viewIdx);
+        for (let k = lo; k <= hi; k++) {
+          const rowOi = origIdxOf.get(viewRows[k]);
+          if (rowOi !== undefined) {
+            if (willCheck) n.add(rowOi);
+            else n.delete(rowOi);
+          }
+        }
+      } else {
+        if (willCheck) n.add(oi);
+        else n.delete(oi);
+      }
       return n;
     });
+    gridRef.current?.focus();
   };
 
   // window baris yang dirender (dengan buffer atas/bawah)
@@ -491,31 +523,47 @@ export default function DataGrid(props: Props) {
     const col = result.columns[ctx.c];
     const val = viewRows[ctx.r]?.[ctx.c];
     const items: MenuItem[] = [
-      { label: "↑ Urutkan naik", onClick: () => setSort({ col, dir: "asc" }) },
-      { label: "↓ Urutkan turun", onClick: () => setSort({ col, dir: "desc" }) },
+      { label: `↑ ${t("dgSortAsc")}`, onClick: () => setSort({ col, dir: "asc" }) },
+      { label: `↓ ${t("dgSortDesc")}`, onClick: () => setSort({ col, dir: "desc" }) },
     ];
-    if (sort) items.push({ label: "✕ Hapus urutan", onClick: () => setSort(null) });
+    if (sort) items.push({ label: `✕ ${t("dgClearSort")}`, onClick: () => setSort(null) });
     items.push({ separator: true, label: "" });
-    items.push({ label: `Filter: ${col} = nilai sel ini`, onClick: () => setFilters((fs) => [...fs, { col, op: "=", value: val === null ? "" : String(val) }]) });
-    items.push({ label: "Buka panel filter…", onClick: () => setShowFilter(true) });
+    items.push({ label: t("dgFilterEquals", { col }), onClick: () => setFilters((fs) => [...fs, { col, op: "=", value: val === null ? "" : String(val) }]) });
+    items.push({ label: t("dgOpenFilter"), onClick: () => setShowFilter(true) });
     items.push({ separator: true, label: "" });
-    items.push({ label: "Salin sel", onClick: () => navigator.clipboard.writeText(val === null ? "NULL" : String(val)) });
-    items.push({ label: "Salin baris (TSV/Excel)", onClick: () => navigator.clipboard.writeText((viewRows[ctx.r] ?? []).map((x) => (x === null ? "" : String(x))).join("\t")) });
-    items.push({ label: "Salin nama kolom", onClick: () => navigator.clipboard.writeText(col) });
+    if (cellSel && (cellSel.r1 !== cellSel.r2 || cellSel.c1 !== cellSel.c2)) {
+      items.push({ label: t("dgCopySelection"), onClick: () => copySelectionToClipboard() });
+    }
+    items.push({ label: t("dgCopyCell"), onClick: () => navigator.clipboard.writeText(val === null ? "NULL" : String(val)) });
+    items.push({ label: t("dgCopyRow"), onClick: () => navigator.clipboard.writeText((viewRows[ctx.r] ?? []).map((x) => (x === null ? "" : String(x))).join("\t")) });
+    items.push({ label: t("dgCopyColName"), onClick: () => navigator.clipboard.writeText(col) });
+    if (editable) {
+      items.push({
+        label: t("dgPaste"),
+        onClick: async () => {
+          try {
+            const text = await navigator.clipboard.readText();
+            if (text) await applyPasteText(text);
+          } catch (err: any) {
+            notify(`Paste failed: ${err}`);
+          }
+        },
+      });
+    }
     items.push({ separator: true, label: "" });
-    items.push({ label: "Detail sel…", onClick: () => setCellDetail({ col, value: val }) });
+    items.push({ label: t("dgCellDetail"), onClick: () => setCellDetail({ col, value: val }) });
     if (editable) {
       items.push({ separator: true, label: "" });
-      items.push({ label: "Edit sel", onClick: () => setEdit({ rowIdx: result.rows.indexOf(viewRows[ctx.r]), colIdx: ctx.c, value: val === null ? "" : String(val), isNull: val === null }) });
-      items.push({ label: "Duplikat baris", onClick: () => duplicateRow(ctx.r) });
+      items.push({ label: t("dgEditCell"), onClick: () => setEdit({ rowIdx: result.rows.indexOf(viewRows[ctx.r]), colIdx: ctx.c, value: val === null ? "" : String(val), isNull: val === null }) });
+      items.push({ label: t("dgDuplicateRow"), onClick: () => duplicateRow(ctx.r) });
       items.push(
         selected.size > 0
-          ? { label: `Hapus ${selected.size} baris terpilih`, onClick: () => deleteRows([...selected]) }
-          : { label: "Hapus baris ini", onClick: () => deleteRows([ctx.r]) }
+          ? { label: t("dgDeleteSelectedMenu", { n: String(selected.size) }), onClick: () => deleteRows([...selected]) }
+          : { label: t("dgDeleteThisRow"), onClick: () => deleteRows([ctx.r]) }
       );
     }
     items.push({ separator: true, label: "" });
-    items.push({ label: "Export…", onClick: () => { setCopyModalMode("export"); setCopyModal(true); } });
+    items.push({ label: t("dgExportBtn"), onClick: () => { setCopyModalMode("export"); setCopyModal(true); } });
     return items;
   };
 
@@ -614,13 +662,19 @@ export default function DataGrid(props: Props) {
   };
   const cancelBuf = () => { setBuf(null); setREdit(null); };
 
-  // ===== seleksi sel ala Excel: block, copy (TSV), paste (update) =====
+  // ===== seleksi sel ala Excel: block, Shift+Click, copy (Ctrl+C TSV), paste (Ctrl+V) =====
   const inSel = (i: number, j: number) => {
     if (!cellSel) return false;
     const rmin = Math.min(cellSel.r1, cellSel.r2), rmax = Math.max(cellSel.r1, cellSel.r2);
     const cmin = Math.min(cellSel.c1, cellSel.c2), cmax = Math.max(cellSel.c1, cellSel.c2);
     return i >= rmin && i <= rmax && j >= cmin && j <= cmax;
   };
+  const formatTsvCell = (v: any) =>
+    v === null || v === undefined
+      ? ""
+      : /[\t\r\n"]/.test(String(v))
+      ? `"${String(v).replace(/"/g, '""')}"`
+      : String(v);
   const buildSelTsv = () => {
     if (!cellSel || !result) return "";
     const rmin = Math.min(cellSel.r1, cellSel.r2), rmax = Math.max(cellSel.r1, cellSel.r2);
@@ -630,25 +684,57 @@ export default function DataGrid(props: Props) {
       const r = viewRows[i];
       if (!r) continue;
       const cells: string[] = [];
-      for (let j = cmin; j <= cmax; j++) cells.push(r[j] === null ? "" : String(r[j]));
+      for (let j = cmin; j <= cmax; j++) cells.push(formatTsvCell(r[j]));
       lines.push(cells.join("\t"));
     }
-    return lines.join("\n");
+    return lines.join("\r\n");
+  };
+  const buildCheckedRowsTsv = () => {
+    if (!result || selected.size === 0) return "";
+    const rows = viewRows.filter((r) => selected.has(origIdxOf.get(r) ?? -1));
+    return rows.map((r) => r.map(formatTsvCell).join("\t")).join("\r\n");
+  };
+  const copySelectionToClipboard = (): string | null => {
+    if (!result) return null;
+    const useRows = selected.size > 0 && (!cellSel || lastSelectionKindRef.current === "row");
+    if (useRows) {
+      const tsv = buildCheckedRowsTsv();
+      if (!tsv) return null;
+      void navigator.clipboard.writeText(tsv);
+      useStore.setState({ statusMessage: `Copied ${selected.size} row(s) (TSV)` });
+      return tsv;
+    }
+    if (cellSel) {
+      const tsv = buildSelTsv();
+      if (!tsv) return null;
+      void navigator.clipboard.writeText(tsv);
+      const rCount = Math.abs(cellSel.r2 - cellSel.r1) + 1;
+      const cCount = Math.abs(cellSel.c2 - cellSel.c1) + 1;
+      useStore.setState({
+        statusMessage:
+          rCount === 1 && cCount === 1
+            ? "Copied 1 cell"
+            : `Copied ${rCount}×${cCount} cells (TSV)`,
+      });
+      return tsv;
+    }
+    return null;
   };
   const handleGridCopy = (e: any) => {
-    if (edit || !cellSel) return; // saat edit sel: copy normal
-    const tsv = buildSelTsv();
+    if (edit || rEdit || pendingEdit) return; // saat edit sel: copy normal
+    const tsv = copySelectionToClipboard();
     if (!tsv) return;
     e.preventDefault();
-    e.clipboardData.setData("text/plain", tsv);
-    useStore.setState({ statusMessage: "Sel disalin (TSV)" });
+    e.clipboardData?.setData("text/plain", tsv);
   };
-  const handleGridPaste = async (e: any) => {
-    if (edit || pendingEdit || !editable || !result) return;
-    const text: string = e.clipboardData.getData("text/plain");
-    if (!text) return;
-    e.preventDefault();
+  const applyPasteText = async (text: string) => {
+    if (!result || !text) return;
+    if (!editable) {
+      useStore.setState({ statusMessage: "Read-only grid — open Table Data to paste" });
+      return;
+    }
     const matrix = text.replace(/\r/g, "").replace(/\n+$/, "").split("\n").map((l) => l.split("\t"));
+    if (matrix.length === 0) return;
     const blank = (): PCell[] => result.columns.map(() => ({ set: false, value: null }));
     if (activePending) {
       // BARIS BARU: isi/buat mulai sel pending aktif (multi-baris boleh)
@@ -666,36 +752,82 @@ export default function DataGrid(props: Props) {
         }
         return next;
       });
-      useStore.setState({ statusMessage: `${matrix.length} baris baru diisi dari paste` });
+      useStore.setState({ statusMessage: `Pasted ${matrix.length} new row(s)` });
     } else if (cellSel && Math.min(cellSel.r1, cellSel.r2) < viewRows.length) {
-      // DATA LAMA: tindih HANYA baris aktif (satu baris), mulai kolom aktif
-      if (pkColumns.length === 0) { notify("Paste update butuh primary key pada tabel ini."); return; }
-      const i = cellSel.r2;
-      const c0 = cellSel.c2;
-      const row = viewRows[i];
-      const line = matrix[0] ?? [];
-      const sets: string[] = [];
-      for (let dc = 0; dc < line.length; dc++) {
-        const j = c0 + dc;
-        if (j >= result.columns.length) break;
-        if (pkColumns.includes(result.columns[j])) continue;
-        sets.push(`${quote(result.columns[j])} = ${sqlValue(line[dc])}`);
+      // DATA LAMA: update mulai sudut kiri-atas seleksi; baris lebihnya ditambahkan ke pending
+      if (pkColumns.length === 0) {
+        notify("Paste update requires a primary key on this table.");
+        return;
       }
-      if (sets.length === 0) return;
-      const sql = `UPDATE ${quote(String(props.database))}.${quote(String(props.tableName))} SET ${sets.join(", ")} WHERE ${whereForRow(row)}`;
-      try {
-        await invoke("execute", { id: props.connId, sql });
-        useStore.setState({ statusMessage: "1 baris di-update dari paste" });
+      const r0 = Math.min(cellSel.r1, cellSel.r2);
+      const c0 = Math.min(cellSel.c1, cellSel.c2);
+      let updated = 0;
+      const overflow: string[][] = [];
+      for (let dr = 0; dr < matrix.length; dr++) {
+        const ri = r0 + dr;
+        const line = matrix[dr];
+        if (ri >= viewRows.length) {
+          overflow.push(line);
+          continue;
+        }
+        const row = viewRows[ri];
+        const sets: string[] = [];
+        for (let dc = 0; dc < line.length; dc++) {
+          const j = c0 + dc;
+          if (j >= result.columns.length) break;
+          if (pkColumns.includes(result.columns[j])) continue;
+          sets.push(`${quote(result.columns[j])} = ${sqlValue(line[dc])}`);
+        }
+        if (sets.length === 0) continue;
+        const sql = `UPDATE ${quote(String(props.database))}.${quote(String(props.tableName))} SET ${sets.join(", ")} WHERE ${whereForRow(row)}`;
+        try {
+          await invoke("execute", { id: props.connId, sql });
+          updated++;
+        } catch (err: any) {
+          notify(`Paste failed at row ${ri + 1}: ${err}`);
+          break;
+        }
+      }
+      if (overflow.length > 0) {
+        setPending((pv) => [
+          ...pv,
+          ...overflow.map((line) => {
+            const prow = blank();
+            for (let dc = 0; dc < line.length; dc++) {
+              const j = c0 + dc;
+              if (j >= result.columns.length) break;
+              prow[j] = { set: true, value: line[dc] };
+            }
+            return prow;
+          }),
+        ]);
+      }
+      if (updated > 0) {
+        useStore.setState({
+          statusMessage:
+            overflow.length > 0
+              ? `Updated ${updated} row(s), added ${overflow.length} pending row(s)`
+              : `Updated ${updated} row(s) from paste`,
+        });
         if (props.onRefresh) props.onRefresh();
-      } catch (err: any) { notify(`Paste gagal: ${err}`); }
+      } else if (overflow.length > 0) {
+        useStore.setState({ statusMessage: `Added ${overflow.length} pending row(s) from paste` });
+      }
     } else {
       // tak ada target: tambah baris baru mulai kolom 0
       setPending((pv) => [
         ...pv,
         ...matrix.map((line) => result.columns.map((_, j) => ({ set: line[j] !== undefined, value: line[j] ?? null }))),
       ]);
-      useStore.setState({ statusMessage: `${matrix.length} baris baru ditambahkan` });
+      useStore.setState({ statusMessage: `Added ${matrix.length} new row(s) from paste` });
     }
+  };
+  const handleGridPaste = async (e: any) => {
+    if (edit || rEdit || pendingEdit || !result) return;
+    const text: string = e.clipboardData?.getData("text/plain") ?? "";
+    if (!text) return;
+    e.preventDefault();
+    await applyPasteText(text);
   };
 
   const addPending = () => {
@@ -793,7 +925,36 @@ export default function DataGrid(props: Props) {
   };
 
   const onGridKeyDown = (e: any) => {
-    if (edit || !cellSel || !result) return;
+    if (edit || rEdit || pendingEdit || !result) return;
+    // Ctrl+C / Cmd+C: copy selected cells or checked rows reliably in WebView2
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "c") {
+      if (cellSel || selected.size > 0) {
+        e.preventDefault();
+        copySelectionToClipboard();
+      }
+      return;
+    }
+    // Ctrl+V / Cmd+V: paste from clipboard into active cell / pending row
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "v") {
+      if (editable && (cellSel || activePending)) {
+        e.preventDefault();
+        navigator.clipboard
+          .readText()
+          .then((txt) => { if (txt) void applyPasteText(txt); })
+          .catch(() => { /* fallback handled if native paste fires */ });
+      }
+      return;
+    }
+    // Ctrl+A: select all cells in current view
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "a") {
+      if (viewRows.length > 0 && result.columns.length > 0) {
+        e.preventDefault();
+        lastSelectionKindRef.current = "cell";
+        setCellSel({ r1: 0, c1: 0, r2: viewRows.length - 1, c2: result.columns.length - 1 });
+      }
+      return;
+    }
+    if (!cellSel) return;
     const maxR = viewRows.length - 1;
     const maxC = result.columns.length - 1;
     let r2 = cellSel.r2;
@@ -852,43 +1013,43 @@ export default function DataGrid(props: Props) {
       <div className="grid-toolbar">
         {resultMode && metaOk && (
           <span className="edit-table-pick">
-            <span className="muted small">Edit tabel:</span>
+            <span className="muted small">{t("dgEditTable")}</span>
             <select
               value={editTable}
               onChange={(e) => { const v = e.target.value; void flushBuf(); setEditTable(v); }}
             >
-              <option value="">— read only —</option>
-              {editTables.map((t) => (
-                <option key={t} value={t}>{t}</option>
+              <option value="">{t("dgReadOnly")}</option>
+              {editTables.map((tb) => (
+                <option key={tb} value={tb}>{tb}</option>
               ))}
             </select>
             {editTable && !rEditable && (
-              <span className="hint-inline" title="Primary key tabel tidak lengkap di hasil, atau self-join">
-                ⚠ tak bisa diedit (PK tak lengkap di hasil)
+              <span className="hint-inline" title={t("dgNotEditableHint")}>
+                ⚠ {t("dgNotEditableBadge")}
               </span>
             )}
             {buf && Object.keys(buf.changes).length > 0 && (
               <>
-                <button className="primary" disabled={saving} onClick={() => flushBuf()}>💾 Simpan baris</button>
-                <button disabled={saving} onClick={cancelBuf}>Batal</button>
+                <button className="primary" disabled={saving} onClick={() => flushBuf()}>💾 {t("dgSaveRow")}</button>
+                <button disabled={saving} onClick={cancelBuf}>{t("cancel")}</button>
               </>
             )}
           </span>
         )}
         {editable && (
           <>
-            <button onClick={addPending} title="Tambah baris baru (temp)">➕ Row</button>
-            <button onClick={openInsert} title="Form insert satu baris">Form…</button>
+            <button onClick={addPending} title={t("dgAddRowTip")}>➕ {t("dgAddRow")}</button>
+            <button onClick={openInsert} title={t("dgFormTip")}>Form…</button>
             {pending.length > 0 && (
               <button
                 className="primary"
-                title="Simpan semua baris baru"
+                title={t("dgSaveNewRowsTip")}
                 onClick={savePending}
                 disabled={!!saveProg}
               >
                 {saveProg
-                  ? `💾 Menyimpan… ${saveProg.done}/${saveProg.total} (${Math.round((saveProg.done / saveProg.total) * 100)}%)`
-                  : `💾 Simpan baris baru (${pending.length})`}
+                  ? `💾 ${t("dgSaving")} ${saveProg.done}/${saveProg.total} (${Math.round((saveProg.done / saveProg.total) * 100)}%)`
+                  : `💾 ${t("dgSaveNewRows")} (${pending.length})`}
               </button>
             )}
             {selected.size > 0 && (
@@ -896,14 +1057,14 @@ export default function DataGrid(props: Props) {
                 className="danger-text"
                 onClick={() => deleteRows([...selected])}
               >
-                Hapus ({selected.size})
+                {t("dgDeleteSelected")} ({selected.size})
               </button>
             )}
             {edit && dirty && (
               <span className="edit-actions">
-                <button className="primary" title="Simpan perubahan" onClick={() => commitEdit()}>✔ Simpan</button>
-                <button title="Batalkan edit" onClick={() => setEdit(null)}>✕ Batal</button>
-                <span className="muted small">autosave saat pindah baris (Enter / ↑↓)</span>
+                <button className="primary" title={t("dgSaveChangesTip")} onClick={() => commitEdit()}>✔ {t("dgSaveChanges")}</button>
+                <button title={t("dgCancelEditTip")} onClick={() => setEdit(null)}>✕ {t("cancel")}</button>
+                <span className="muted small">{t("dgAutosaveHint")}</span>
               </span>
             )}
           </>
@@ -912,7 +1073,7 @@ export default function DataGrid(props: Props) {
         {props.onRefresh && (
           <button
             className="refresh-btn"
-            title="Muat ulang data (refresh)"
+            title={t("dgRefreshTip")}
             onClick={() => props.onRefresh?.()}
           >
             ⟳
@@ -935,22 +1096,22 @@ export default function DataGrid(props: Props) {
               {[100, 500, 1000, 5000].map((n) => (
                 <option key={n} value={n}>{n}</option>
               ))}
-              <option value="all">Semua</option>
+              <option value="all">{t("dgAll")}</option>
             </select>
           </span>
         )}
         <button
           className={filters.length > 0 ? "filter-on" : ""}
-          title="Filter baris (multi kolom)"
+          title={t("dgFilterTip")}
           onClick={() => setShowFilter(true)}
         >
-          🔍 Filter{filters.length > 0 ? ` (${filters.length})` : ""}
+          🔍 {t("dgFilter")}{filters.length > 0 ? ` (${filters.length})` : ""}
         </button>
-        <button onClick={() => { setCopyModalMode("copy"); setCopyModal(true); }}>Copy…</button>
-        <button onClick={() => { setCopyModalMode("export"); setCopyModal(true); }}>Export…</button>
+        <button onClick={() => { setCopyModalMode("copy"); setCopyModal(true); }}>{t("dgCopyBtn")}</button>
+        <button onClick={() => { setCopyModalMode("export"); setCopyModal(true); }}>{t("dgExportBtn")}</button>
         {props.paging && (
           <span className="paging">
-            <button disabled={(props.offset ?? 0) === 0} onClick={() => props.onOffsetChange?.(0)} title="Halaman pertama">« First</button>
+            <button disabled={(props.offset ?? 0) === 0} onClick={() => props.onOffsetChange?.(0)} title={t("dgFirstPageTip")}>« First</button>
             <button
               disabled={(props.offset ?? 0) === 0}
               onClick={() => props.onOffsetChange?.(Math.max(0, (props.offset ?? 0) - (props.limit ?? 200)))}
@@ -966,7 +1127,7 @@ export default function DataGrid(props: Props) {
             >
               Next ›
             </button>
-            <button disabled={result.rows.length < (props.limit ?? 200) || props.showAll} onClick={goLast} title="Halaman terakhir">Last »</button>
+            <button disabled={result.rows.length < (props.limit ?? 200) || props.showAll} onClick={goLast} title={t("dgLastPageTip")}>Last »</button>
           </span>
         )}
       </div>
@@ -984,7 +1145,7 @@ export default function DataGrid(props: Props) {
           <thead>
             <tr>
               <th className="check-col">
-                <input type="checkbox" checked={allChecked} onChange={toggleAll} title="Pilih semua" />
+                <input type="checkbox" checked={allChecked} onChange={toggleAll} title={t("dgSelectAllRows")} />
               </th>
               {editable && <th className="rownum-col">#</th>}
               {result.columns.map((c) => {
@@ -996,13 +1157,13 @@ export default function DataGrid(props: Props) {
                     key={c}
                     className={fk ? "fk-col" : (sort?.col === c ? "sorted" : "")}
                     onClick={sortable ? () => cycleSort(c) : undefined}
-                    title={sortable ? "Klik: sort ASC → DESC → matikan" : undefined}
+                    title={sortable ? t("dgSortTip") : undefined}
                   >
                     {fk ? (
                       <>
                         <span
                           className="fk-link"
-                          title={`Relasi → ${fk.ref_table}.${fk.ref_column} (klik utk lihat tabel sumber)`}
+                          title={t("dgRelationTip", { ref: `${fk.ref_table}.${fk.ref_column}` })}
                           onClick={(e) => {
                             e.stopPropagation();
                             setRelModal({ refTable: fk.ref_table, refColumn: fk.ref_column, column: c });
@@ -1029,22 +1190,35 @@ export default function DataGrid(props: Props) {
               const oi = origIdxOf.get(row) ?? i;
               return (
               <tr key={i} className={selected.has(oi) ? "selected" : ""}>
-                <td className="check-col">
+                <td
+                  className="check-col"
+                  onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) toggleRow(oi, i, e.shiftKey);
+                  }}
+                >
                   <input
                     type="checkbox"
                     checked={selected.has(oi)}
-                    onChange={() => toggleRow(oi)}
+                    onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleRow(oi, i, e.shiftKey);
+                    }}
+                    onChange={() => {}}
                   />
                 </td>
                 {editable && (
                   <td className="rownum-col">
-                    <span className="rownum">{(props.offset ?? 0) + i + 1}</span>
-                    <button className="row-del" title="Hapus baris" onClick={() => deleteRows([oi])}>
-                      ✕
-                    </button>
-                    <button className="row-dup" title="Duplikat baris" onClick={() => duplicateRow(oi)}>
-                      ⧉
-                    </button>
+                    <span className="rownum-wrap">
+                      <span className="rownum">{(props.offset ?? 0) + i + 1}</span>
+                      <button className="row-del" title="Delete row" aria-label="Delete row" onClick={() => deleteRows([oi])}>
+                        <TrashIcon size={12} />
+                      </button>
+                      <button className="row-dup" title="Duplicate row" aria-label="Duplicate row" onClick={() => duplicateRow(oi)}>
+                        <DuplicateIcon size={12} />
+                      </button>
+                    </span>
                   </td>
                 )}
                 {row.map((v, j) => {
@@ -1066,9 +1240,13 @@ export default function DataGrid(props: Props) {
                         setCtx({ x: e.clientX, y: e.clientY, r: i, c: j });
                       }}
                       onMouseDown={(e) => {
-                        if (edit) return;
+                        if (edit || rEdit) return;
+                        if (e.button !== 0) return;
+                        // Prevent browser native text selection when Shift+Clicking or dragging cells
+                        e.preventDefault();
                         gridRef.current?.focus();
                         setActivePending(null);
+                        lastSelectionKindRef.current = "cell";
                         if (e.shiftKey && cellSel) setCellSel({ ...cellSel, r2: i, c2: j });
                         else { setCellSel({ r1: i, c1: j, r2: i, c2: j }); draggingRef.current = true; }
                       }}
@@ -1139,13 +1317,17 @@ export default function DataGrid(props: Props) {
               <tr style={{ height: (total - vEnd) * ROW_H }} aria-hidden="true"><td colSpan={result.columns.length + 2} style={{ padding: 0, border: "none" }}></td></tr>
             )}
             {filters.length > 0 && total === 0 && (
-              <tr><td colSpan={result.columns.length + 2} className="muted">Tidak ada baris yang cocok dengan filter.</td></tr>
+              <tr><td colSpan={result.columns.length + 2} className="muted">{t("dgNoFilterMatch")}</td></tr>
             )}
             {editable && pending.map((prow, pi) => (
               <tr key={"pending-" + pi} className="pending-row">
                 <td className="check-col">🆕</td>
                 <td className="rownum-col">
-                  <button className="row-del" title="Buang baris baru" onClick={() => setPending(pending.filter((_, x) => x !== pi))}>✕</button>
+                  <span className="rownum-wrap">
+                    <button className="row-del" title="Discard new row" aria-label="Discard new row" onClick={() => setPending(pending.filter((_, x) => x !== pi))}>
+                      <TrashIcon size={12} />
+                    </button>
+                  </span>
                 </td>
                 {prow.map((cell, j) => {
                   const isEditing = pendingEdit?.row === pi && pendingEdit?.col === j;
@@ -1190,9 +1372,11 @@ export default function DataGrid(props: Props) {
       {copyModal && (
         <div className="modal-backdrop" onClick={() => setCopyModal(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>{copyModalMode === "copy" ? "Copy Data" : "Export Data"}</h2>
+            <h2>{copyModalMode === "copy" ? t("dgCopyDataTitle") : t("dgExportDataTitle")}</h2>
             <p className="hint">
-              Format data — {selected.size > 0 ? `${selected.size} baris terpilih` : `semua ${result.rows.length} baris (pilih via checkbox utk sebagian)`}
+              {selected.size > 0
+                ? t("dgFormatHintSelected", { n: String(selected.size) })
+                : t("dgFormatHintAll", { n: String(result.rows.length) })}
             </p>
             <div className="format-grid">
               {(["tsv", "csv", "json", "sql", "html", "md", "xlsx"] as CopyFormat[]).map((f) => (
@@ -1204,14 +1388,14 @@ export default function DataGrid(props: Props) {
             </div>
             <label className="check">
               <input type="checkbox" id="copy-header" defaultChecked />
-              Sertakan nama kolom (header)
+              {t("dgIncludeHeader")}
             </label>
             <label className="check">
               <input type="checkbox" id="copy-rowsonly" defaultChecked={selected.size > 0} />
-              Hanya baris terpilih ({selected.size || 0})
+              {t("dgSelectedRowsOnly", { n: String(selected.size || 0) })}
             </label>
             <div className="modal-actions">
-              <button onClick={() => setCopyModal(false)}>Cancel</button>
+              <button onClick={() => setCopyModal(false)}>{t("cancel")}</button>
               <button
                 className="primary"
                 onClick={() => {
@@ -1222,7 +1406,7 @@ export default function DataGrid(props: Props) {
                   else doExport(fmt, rowsOnly, header);
                 }}
               >
-                {copyModalMode === "copy" ? "Copy ke clipboard" : "Simpan file…"}
+                {copyModalMode === "copy" ? t("dgCopyClipboard") : t("dgSaveFile")}
               </button>
             </div>
           </div>
@@ -1234,7 +1418,7 @@ export default function DataGrid(props: Props) {
       {cellDetail && (
         <div className="modal-backdrop" onClick={() => setCellDetail(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Detail sel — {cellDetail.col}</h2>
+            <h2>{t("dgDetailTitle", { col: cellDetail.col })}</h2>
             <textarea
               className="cell-detail-text"
               readOnly
@@ -1246,9 +1430,9 @@ export default function DataGrid(props: Props) {
                   navigator.clipboard.writeText(cellDetail.value === null ? "" : String(cellDetail.value))
                 }
               >
-                Salin
+                {t("copy")}
               </button>
-              <button onClick={() => setCellDetail(null)}>Tutup</button>
+              <button onClick={() => setCellDetail(null)}>{t("close")}</button>
             </div>
           </div>
         </div>
@@ -1258,10 +1442,8 @@ export default function DataGrid(props: Props) {
       {showFilter && (
         <div className="modal-backdrop" onClick={() => setShowFilter(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>🔍 Filter Baris</h2>
-            <p className="hint">
-              Kondisi digabung dengan AND. Baris terpilih di datatable otomatis jadi default kolom pertama.
-            </p>
+            <h2>🔍 {t("dgFilterModalTitle")}</h2>
+            <p className="hint">{t("dgFilterModalHint")}</p>
             {filters.map((f, i) => (
               <div key={i} className="row nowrap filter-row">
                 <select
@@ -1281,7 +1463,7 @@ export default function DataGrid(props: Props) {
                 </select>
                 <input
                   className="grow"
-                  placeholder="nilai"
+                  placeholder={t("dgFilterValuePlaceholder")}
                   disabled={f.op === "IS NULL" || f.op === "NOT NULL"}
                   value={f.value}
                   onChange={(e) => setFilters(filters.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))}
@@ -1291,16 +1473,15 @@ export default function DataGrid(props: Props) {
             ))}
             <button
               onClick={() => {
-                // default kolom pertama: kolom cell yang sedang diseleksi (atau kolom pertama)
                 const lastEditCol = edit ? result.columns[edit.colIdx] : result.columns[0];
                 setFilters([...filters, { col: lastEditCol ?? result.columns[0], op: "=", value: "" }]);
               }}
             >
-              + Tambah Kondisi
+              {t("dgAddCondition")}
             </button>
             <div className="modal-actions">
-              <button onClick={() => { setFilters([]); setShowFilter(false); }}>Reset</button>
-              <button className="primary" onClick={() => setShowFilter(false)}>Terapkan</button>
+              <button onClick={() => { setFilters([]); setShowFilter(false); }}>{t("dgReset")}</button>
+              <button className="primary" onClick={() => setShowFilter(false)}>{t("dgApply")}</button>
             </div>
           </div>
         </div>
@@ -1310,10 +1491,8 @@ export default function DataGrid(props: Props) {
       {insertModal && result && (
         <div className="modal-backdrop" onClick={() => setInsertModal(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>➕ Insert baris — {props.tableName}</h2>
-            <p className="hint">
-              Isi kolom yang diperlukan. Kolom yang dikosongkan (dan bukan NULL) akan memakai nilai default / auto-increment.
-            </p>
+            <h2>➕ {t("dgInsertTitle", { table: String(props.tableName ?? "") })}</h2>
+            <p className="hint">{t("dgInsertHint")}</p>
             <div className="insert-fields">
               {result.columns.map((c) => {
                 const meta = tableSchema?.columns.find((x) => x.name === c);
@@ -1331,7 +1510,7 @@ export default function DataGrid(props: Props) {
                       className="grow"
                       value={fld.isNull ? "" : fld.value}
                       disabled={fld.isNull}
-                      placeholder={isPk || !required ? "(default)" : "(wajib isi)"}
+                      placeholder={isPk || !required ? "(default)" : t("dgRequiredPlaceholder")}
                       onChange={(e) =>
                         setInsertModal({ ...insertModal, [c]: { value: e.target.value, isNull: false } })
                       }
@@ -1351,8 +1530,8 @@ export default function DataGrid(props: Props) {
               })}
             </div>
             <div className="modal-actions">
-              <button onClick={() => setInsertModal(null)}>Batal</button>
-              <button className="primary" onClick={submitInsert}>Insert</button>
+              <button onClick={() => setInsertModal(null)}>{t("cancel")}</button>
+              <button className="primary" onClick={submitInsert}>{t("dgInsertBtn")}</button>
             </div>
           </div>
         </div>
@@ -1389,6 +1568,7 @@ function RelationModal({
   value: any;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [result, setResult] = useState<QueryResult | null>(null);
   const [filter, setFilter] = useState<string>(value === null || value === undefined ? "" : String(value));
   const [err, setErr] = useState<string | null>(null);
@@ -1417,7 +1597,7 @@ function RelationModal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
-        <h2>🔗 Relasi: {refTable}.{refColumn}</h2>
+        <h2>🔗 {t("dgRelationTitle", { table: refTable, col: refColumn })}</h2>
         <div className="row">
           <label className="grow">
             Filter {refColumn}
@@ -1425,10 +1605,10 @@ function RelationModal({
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && load(filter)}
-              placeholder="kosong = semua"
+              placeholder={t("dgRelationPlaceholder")}
             />
           </label>
-          <button onClick={() => load(filter)}>Cari</button>
+          <button onClick={() => load(filter)}>{t("dgSearchBtn")}</button>
         </div>
         {err && <div className="error">{err}</div>}
         <div className="rel-table">
@@ -1452,11 +1632,11 @@ function RelationModal({
               </tbody>
             </table>
           ) : (
-            <div className="muted">Memuat…</div>
+            <div className="muted">{t("dgLoading")}</div>
           )}
         </div>
         <div className="modal-actions">
-          <button onClick={onClose}>Tutup</button>
+          <button onClick={onClose}>{t("close")}</button>
         </div>
       </div>
     </div>
