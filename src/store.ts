@@ -1,7 +1,7 @@
 import { splitStatements } from "./sqlUtil";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
-import { getT, useI18nStore } from "./i18n";
+import { getT, L, useI18nStore } from "./i18n";
 
 export interface QueryResult {
   columns: string[];
@@ -797,7 +797,7 @@ export const useStore = create<Store>((set, get) => ({
     const conn0 = get().connections.find((c) => c.id === tab.connId);
     set((s) => ({
       queryTabs: s.queryTabs.map((t) => (t.id === tabId ? { ...t, running: true } : t)),
-      statusMessage: "⏳ Menjalankan query…",
+      statusMessage: L("⏳ Running query…", "⏳ Menjalankan query…"),
       bottomTab: "query",
       queryError: null,
     }));
@@ -813,8 +813,8 @@ export const useStore = create<Store>((set, get) => ({
           t.id === tabId ? { ...t, result, results: [result], activeResult: 0, running: false, lastSql: sql } : t
         ),
         statusMessage: result.is_select
-          ? `${result.rows.length} baris • ${result.duration_ms} ms`
-          : `${result.rows_affected} baris terpengaruh • ${result.duration_ms} ms`,
+          ? L(`${result.rows.length} row(s) • ${result.duration_ms} ms`, `${result.rows.length} baris • ${result.duration_ms} ms`)
+          : L(`${result.rows_affected} row(s) affected • ${result.duration_ms} ms`, `${result.rows_affected} baris terpengaruh • ${result.duration_ms} ms`),
         history: [sql, ...s.history.filter((h) => h !== sql)].slice(0, 200),
         queryMsg: `1 queries executed, 1 success, 0 errors, 0 warnings\n\n` + blockOk(sql, result, ms),
         bottomTab: "query",
@@ -844,7 +844,7 @@ export const useStore = create<Store>((set, get) => ({
     if (stmts.length === 1) return get().runQuery(tabId, stmts[0]);
     set((s) => ({
       queryTabs: s.queryTabs.map((t) => (t.id === tabId ? { ...t, running: true } : t)),
-      statusMessage: `⏳ Menjalankan ${stmts.length} query…`,
+      statusMessage: L(`⏳ Running ${stmts.length} queries…`, `⏳ Menjalankan ${stmts.length} query…`),
       bottomTab: "query",
     }));
     const results: QueryResult[] = [];
@@ -872,7 +872,7 @@ export const useStore = create<Store>((set, get) => ({
       ),
       statusMessage: err > 0
         ? `${stmts.length} query • ${ok} ok, ${err} error • exec ${totalS} s`
-        : `${results.length} query dijalankan • exec ${totalS} s`,
+        : L(`${results.length} queries executed • exec ${totalS} s`, `${results.length} query dijalankan • exec ${totalS} s`),
       history: [tab.text.trim(), ...s.history.filter((h) => h !== tab.text.trim())].slice(0, 200),
       queryMsg: `${stmts.length} queries executed, ${ok} success, ${err} errors, 0 warnings\n\n` + blocks.join("\n\n---\n\n"),
       bottomTab: err > 0 ? "messages" : "query",

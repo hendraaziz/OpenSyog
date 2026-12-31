@@ -99,12 +99,12 @@ impl SqliteConn {
             .database
             .clone()
             .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| "Path file SQLite belum diisi".to_string())?;
+            .ok_or_else(|| "SQLite file path is empty".to_string())?;
         let p2 = path.clone();
         let conn = tokio::task::spawn_blocking(move || Connection::open(&p2))
             .await
             .map_err(|e| format!("task join error: {e}"))?
-            .map_err(|e| format!("SQLite open gagal: {e}"))?;
+            .map_err(|e| format!("SQLite open failed: {e}"))?;
         Ok(Self {
             db: Arc::new(Mutex::new(conn)),
         })

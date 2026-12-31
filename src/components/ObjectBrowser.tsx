@@ -130,7 +130,7 @@ export default function ObjectBrowser() {
         await useStore.getState().selectDatabase(connId, refreshDb);
       }
     } catch (e: any) {
-      notify(`SQL gagal: ${e}`);
+      notify(`${t("sqlFailed")}: ${e}`);
     }
   };
 
@@ -293,6 +293,7 @@ export default function ObjectBrowser() {
       { separator: true, label: "" },
       {
         label: L("Delete Connection", "Hapus Koneksi"),
+        danger: true,
         onClick: async () => {
           if (await tauriConfirm(t("confirmDeleteConn", { name: saved.name }))) {
             await useStore.getState().deleteSaved(saved.id);
@@ -376,6 +377,7 @@ export default function ObjectBrowser() {
       },
       {
         label: "Drop Database",
+        danger: true,
         onClick: async () => {
           if (await confirm(t("obConfirmDropDb", { db })))
             runSql(connId, `DROP DATABASE ${q(db)}`, db);
@@ -535,6 +537,7 @@ export default function ObjectBrowser() {
         },
         {
           label: "Truncate Table",
+          danger: true,
           onClick: async () => {
             if (await confirm(t("obConfirmTruncate", { table })))
               runSql(connId, `TRUNCATE TABLE ${fq}`, db);
@@ -542,6 +545,7 @@ export default function ObjectBrowser() {
         },
         {
           label: "Drop Table",
+          danger: true,
           onClick: async () => {
             if (await confirm(t("obConfirmDropTable", { table })))
               runSql(connId, `DROP TABLE ${fq}`, db);
@@ -578,6 +582,7 @@ export default function ObjectBrowser() {
         },
         {
           label: `Drop ${typeLabel}`,
+          danger: true,
           onClick: async () => {
             if (await confirm(t("obConfirmDropObj", { type: typeLabel, table })))
               runSql(connId, `DROP ${typeKw} ${fq}`, db);

@@ -28,10 +28,21 @@ impl client::Handler for ClientHandler {
 pub struct SshTunnel {
     pub local_port: u16,
     task: JoinHandle<()>,
+    last_error: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl SshTunnel {
     pub fn abort(&self) {
+        self.task.abort();
+    }
+
+    pub fn last_error(&self) -> Option<String> {
+        self.last_error.lock().ok().and_then(|g| g.clone())
+    }
+}
+
+impl Drop for SshTunnel {
+    fn drop(&mut self) {
         self.task.abort();
     }
 }
@@ -106,11 +117,11 @@ async fn connect_ssh(params: &SshParams) -> Result<Handle<ClientHandler>, String
     if !authed {
         if !using_key && pw.is_empty() {
             return Err(format!(
-                "SSH authentication failed: password SSH untuk user '{}' kosong (tidak ditemukan di keyring). Buka Edit koneksi, masukkan ulang password SSH, lalu Simpan.",
+                "SSH authentication failed: SSH password for user '{}' is empty (not found in keyring). Open Edit Connection, re-enter the SSH password, and click Save.",
                 params.user
             ));
         }
-        return Err("SSH authentication failed (user/password/private key salah?)".into());
+        return Err("SSH authentication failed (invalid username, password, or private key?)".into());
     }
     Ok(handle)
 }
@@ -121,7 +132,7 @@ pub async fn open_tunnel(
     dest_host: &str,
     dest_port: u16,
 ) -> Result<SshTunnel, String> {
-    let mut handle = connect_ssh(params).await?;
+    let handle = connect_ssh(params).await?;
 
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -132,19 +143,33 @@ pub async fn open_tunnel(
         .port();
 
     let dest_host = dest_host.to_string();
+    let last_error: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(None));
+    let last_error_bg = Arc::clone(&last_error);
     let task = tokio::spawn(async move {
         loop {
             let Ok((tcp, _)) = listener.accept().await else { continue };
-            let channel = handle
+            match handle
                 .channel_open_direct_tcpip(&dest_host, dest_port.into(), "127.0.0.1", 0)
-                .await;
-            if let Ok(channel) = channel {
-                tokio::spawn(pump(channel, tcp));
+                .await
+            {
+                Ok(channel) => {
+                    if let Ok(mut g) = last_error_bg.lock() {
+                        *g = None;
+                    }
+                    tokio::spawn(pump(channel, tcp));
+                }
+                Err(e) => {
+                    if let Ok(mut g) = last_error_bg.lock() {
+                        *g = Some(format!(
+                            "SSH tunnel connected, but forwarding to {dest_host}:{dest_port} failed: {e}"
+                        ));
+                    }
+                }
             }
         }
     });
 
-    Ok(SshTunnel { local_port, task })
+    Ok(SshTunnel { local_port, task, last_error })
 }
 
 /// Pompa dua arah antara channel SSH dan TCP lokal.

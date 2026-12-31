@@ -12,18 +12,48 @@ fn rotl1(b: u8) -> u8 {
     b.rotate_left(1)
 }
 
-fn decode_password(enc: &str) -> String {
-    if enc.is_empty() {
-        return String::new();
-    }
-    match base64::engine::general_purpose::STANDARD.decode(enc) {
-        Ok(bytes) => bytes.iter().map(|&b| rotl1(b) as char).collect(),
-        Err(_) => String::new(),
+fn rotr1(b: u8) -> u8 {
+    b.rotate_right(1)
+}
+
+fn is_printable_password(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| !c.is_control())
+}
+
+fn try_decode_utf8(bytes: &[u8]) -> Option<String> {
+    let trimmed = bytes.strip_suffix(&[0]).unwrap_or(bytes);
+    let s = String::from_utf8(trimmed.to_vec()).ok()?;
+    if is_printable_password(&s) {
+        Some(s)
+    } else {
+        None
     }
 }
 
+fn decode_password(enc: &str) -> String {
+    let enc = enc.trim();
+    if enc.is_empty() {
+        return String::new();
+    }
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(enc) else {
+        return String::new();
+    };
+    // 1. Standard legacy SQLyog format: encode = rotr1 -> base64, decode = base64 -> rotl1
+    let left: Vec<u8> = bytes.iter().map(|&b| rotl1(b)).collect();
+    if let Some(s) = try_decode_utf8(&left) {
+        return s;
+    }
+    // 2. Fallback for files encoded with rotl1 (e.g. older OpenSyog exports)
+    let right: Vec<u8> = bytes.iter().map(|&b| rotr1(b)).collect();
+    if let Some(s) = try_decode_utf8(&right) {
+        return s;
+    }
+    // 3. Unreadable / SQLyog 13.1.3+ encrypted password — return empty instead of garbled boxes
+    String::new()
+}
+
 fn encode_password(plain: &str) -> String {
-    let bytes: Vec<u8> = plain.bytes().map(rotl1).collect();
+    let bytes: Vec<u8> = plain.bytes().map(rotr1).collect();
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
@@ -85,7 +115,7 @@ fn to_entry(sec: &[(String, String)]) -> Option<SycsEntry> {
 
 /// Parse file .sycs → daftar koneksi.
 pub fn parse_sycs(path: &str) -> Result<Vec<SycsEntry>, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("Gagal baca file: {e}"))?;
+    let text = fs::read_to_string(path).map_err(|e| format!("Failed to read file: {e}"))?;
     Ok(parse_ini(&text)
         .iter()
         .filter_map(|sec| to_entry(sec))
@@ -158,5 +188,5 @@ pub fn export_sycs(conns: &[SavedConnection], passwords: &[String], path: &str) 
         }
         out.push_str("SslChecked=0\n");
     }
-    fs::write(path, out).map_err(|e| format!("Gagal tulis file: {e}"))
+    fs::write(path, out).map_err(|e| format!("Failed to write file: {e}"))
 }

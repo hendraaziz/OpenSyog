@@ -5,6 +5,7 @@ export interface MenuItem {
   onClick?: () => void;
   disabled?: boolean;
   separator?: boolean;
+  danger?: boolean;
 }
 
 export default function ContextMenu({
@@ -55,7 +56,7 @@ export default function ContextMenu({
         ) : (
           <div
             key={i}
-            className={"cm-item" + (item.disabled ? " disabled" : "")}
+            className={"cm-item" + (item.danger ? " danger" : "") + (item.disabled ? " disabled" : "")}
             onClick={() => {
               if (!item.disabled) {
                 item.onClick?.();

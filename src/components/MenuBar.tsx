@@ -7,7 +7,7 @@ import { useI18n } from "../i18n";
 interface MenuDef {
   id: string;
   label: string;
-  items: { label: string; onClick?: () => void; shortcut?: string; disabled?: boolean; sep?: boolean }[];
+  items: { label: string; onClick?: () => void; shortcut?: string; disabled?: boolean; sep?: boolean; danger?: boolean }[];
 }
 
 const notify = (m: string, kind: "error" | "warning" | "info" = "error") =>
@@ -104,6 +104,7 @@ export default function MenuBar() {
         { label: t("menuCreateDb"), disabled: !activeConn, onClick: promptDb },
         {
           label: t("menuDropDb"),
+          danger: true,
           disabled: !activeConn?.activeDatabase,
           onClick: () => {
             const db = activeConn?.activeDatabase!;
@@ -164,6 +165,7 @@ export default function MenuBar() {
         },
         {
           label: t("menuTruncateTable"),
+          danger: true,
           disabled: !s.tableData,
           onClick: () => {
             const td = s.tableData!;
@@ -176,6 +178,7 @@ export default function MenuBar() {
         },
         {
           label: t("menuDropTable"),
+          danger: true,
           disabled: !s.tableData,
           onClick: () => {
             const td = s.tableData!;
@@ -327,7 +330,7 @@ export default function MenuBar() {
                 ) : (
                   <div
                     key={i}
-                    className={"cm-item" + (it.disabled ? " disabled" : "")}
+                    className={"cm-item" + (it.danger ? " danger" : "") + (it.disabled ? " disabled" : "")}
                     onClick={() => {
                       if (it.disabled) return;
                       it.onClick?.();

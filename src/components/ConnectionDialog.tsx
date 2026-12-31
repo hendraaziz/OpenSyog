@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useStore, SavedConnection, SshConfig } from "../store";
-import { useI18n } from "../i18n";
+import { useI18n, L } from "../i18n";
 
 const emptyForm = {
   name: "",
@@ -77,13 +77,18 @@ export default function ConnectionDialog({
         }
       : { ...emptyForm, group: initialGroup ?? "" }
   );
-  const [busyAction, setBusyAction] = useState<"test" | "connect" | "save" | null>(null);
+  const [savedId, setSavedId] = useState<string | null>(edit?.id ?? null);
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(() =>
+    edit ? JSON.stringify(form) : null
+  );
+  const [busyAction, setBusyAction] = useState<"test" | "connect" | "save" | "saveOnly" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [testOk, setTestOk] = useState<string | null>(null);
   const [showPw, setShowPw] = useState(false);
   const [showSshPw, setShowSshPw] = useState(false);
 
   const busy = busyAction !== null;
+  const isDirty = savedSnapshot === null || savedSnapshot !== JSON.stringify(form);
 
   // Prefill saved passwords from OS keyring when editing
   useEffect(() => {
@@ -91,10 +96,19 @@ export default function ConnectionDialog({
     (async () => {
       try {
         const pw = await invoke<string | null>("get_saved_password", { id: edit.id });
-        if (pw) setForm((f) => ({ ...f, password: pw }));
-        if (edit.ssh) {
-          const spw = await invoke<string | null>("get_saved_ssh_password", { id: edit.id });
-          if (spw) setForm((f) => ({ ...f, ssh: { ...f.ssh, password: spw } }));
+        const spw = edit.ssh
+          ? await invoke<string | null>("get_saved_ssh_password", { id: edit.id })
+          : null;
+        if (pw || spw) {
+          setForm((f) => {
+            const next = {
+              ...f,
+              password: pw ?? f.password,
+              ssh: spw ? { ...f.ssh, password: spw } : f.ssh,
+            };
+            setSavedSnapshot((prev) => (prev === JSON.stringify(f) ? JSON.stringify(next) : prev));
+            return next;
+          });
         }
       } catch {
         // Keyring unavailable or empty
@@ -174,42 +188,64 @@ export default function ConnectionDialog({
     }
   };
 
+  const persistForm = async (): Promise<SavedConnection> => {
+    const id = savedId ?? crypto.randomUUID();
+    const saved: SavedConnection = {
+      id,
+      name: form.name || defaultName(),
+      group: form.group.trim() || null,
+      db_type: form.db_type,
+      color: form.color || null,
+      host: form.host,
+      port: form.port,
+      user: form.user,
+      database: form.database || null,
+      ssl: form.ssl,
+      save_password: form.save_password,
+      ssh: form.use_ssh
+        ? {
+            host: form.ssh.host,
+            port: form.ssh.port,
+            user: form.ssh.user,
+            password: form.ssh.password || null,
+            private_key_path: form.ssh.private_key_path || null,
+          }
+        : null,
+    };
+    await useStore.getState().saveConn(
+      saved,
+      form.save_password && form.password !== "" ? form.password : undefined
+    );
+    if (form.use_ssh && form.ssh.password) {
+      await invoke("store_ssh_password", {
+        id: saved.id,
+        password: form.ssh.password,
+      }).catch(() => {});
+    }
+    setSavedId(saved.id);
+    setSavedSnapshot(JSON.stringify(form));
+    return saved;
+  };
+
+  const saveOnly = async () => {
+    setBusyAction("saveOnly");
+    setError(null);
+    setTestOk(null);
+    try {
+      const saved = await persistForm();
+      setTestOk(L(`Saved "${saved.name}".`, `Koneksi "${saved.name}" tersimpan.`));
+    } catch (e: any) {
+      setError(String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const saveAndConnect = async () => {
     setBusyAction("save");
     setError(null);
     try {
-      const saved: SavedConnection = {
-        id: edit?.id ?? crypto.randomUUID(),
-        name: form.name || defaultName(),
-        group: form.group.trim() || null,
-        db_type: form.db_type,
-        color: form.color || null,
-        host: form.host,
-        port: form.port,
-        user: form.user,
-        database: form.database || null,
-        ssl: form.ssl,
-        save_password: form.save_password,
-        ssh: form.use_ssh
-          ? {
-              host: form.ssh.host,
-              port: form.ssh.port,
-              user: form.ssh.user,
-              password: form.ssh.password || null,
-              private_key_path: form.ssh.private_key_path || null,
-            }
-          : null,
-      };
-      await useStore.getState().saveConn(
-        saved,
-        form.save_password && form.password !== "" ? form.password : undefined
-      );
-      if (form.use_ssh && form.ssh.password) {
-        await invoke("store_ssh_password", {
-          id: saved.id,
-          password: form.ssh.password,
-        }).catch(() => {});
-      }
+      const saved = await persistForm();
       await useStore.getState().connectSaved(saved.id);
       onClose();
     } catch (e: any) {
@@ -601,10 +637,7 @@ export default function ConnectionDialog({
         </div>
 
         <div className="cd-footer">
-          <button type="button" className="cd-btn-ghost" onClick={onClose} disabled={busy}>
-            {t("cancel")}
-          </button>
-          <div className="cd-footer-right">
+          <div className="cd-footer-left">
             <button
               type="button"
               className="cd-btn-secondary"
@@ -618,15 +651,26 @@ export default function ConnectionDialog({
               className="cd-btn-secondary"
               disabled={busy}
               onClick={connectOnly}
+              title={L("Connect once without saving profile", "Konek sekali tanpa menyimpan profil")}
             >
               {busyAction === "connect" ? t("connConnecting") : t("connConnectOnly")}
+            </button>
+          </div>
+          <div className="cd-footer-right">
+            <button
+              type="button"
+              className="cd-btn-secondary"
+              disabled={busy || !isDirty}
+              onClick={saveOnly}
+            >
+              {busyAction === "saveOnly"
+                ? L("Saving…", "Menyimpan…")
+                : L("Save", "Simpan")}
             </button>
             <button type="submit" className="cd-btn-primary" disabled={busy}>
               {busyAction === "save"
                 ? t("connConnecting")
-                : edit
-                ? t("connSaveChangesConnect")
-                : t("connSaveConnect")}
+                : L("Save & Connect", "Simpan & Connect")}
             </button>
           </div>
         </div>

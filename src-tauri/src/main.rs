@@ -196,7 +196,7 @@ async fn connect(
 ) -> Result<String, String> {
     let mut params = params;
     let tunnel = open_ssh_if_any(&mut params).await?;
-    let mut conn = create_conn(&params).await?;
+    let mut conn = create_conn_with_tunnel(&params, &tunnel).await?;
     let version = conn.server_version().await?;
     state.connections.lock().await.insert(
         id,
@@ -246,13 +246,32 @@ async fn connect_saved(
         None
     };
 
-    let mut conn = create_conn(&params).await?;
+    let mut conn = create_conn_with_tunnel(&params, &tunnel).await?;
     let version = conn.server_version().await?;
     state.connections.lock().await.insert(
         id,
         Arc::new(Mutex::new(LiveConn { conn, tunnel, from_saved: true })),
     );
     Ok(version)
+}
+
+async fn create_conn_with_tunnel(
+    params: &ConnParams,
+    tunnel: &Option<SshTunnel>,
+) -> Result<Conn, String> {
+    match create_conn(params).await {
+        Ok(c) => Ok(c),
+        Err(e) => {
+            if let Some(t) = tunnel {
+                // Give the tunnel accept task a moment to record any direct-tcpip failure.
+                tokio::task::yield_now().await;
+                if let Some(ssh_err) = t.last_error() {
+                    return Err(ssh_err);
+                }
+            }
+            Err(e)
+        }
+    }
 }
 
 async fn create_conn(params: &ConnParams) -> Result<Conn, String> {
@@ -281,8 +300,8 @@ async fn open_ssh_if_any(params: &mut ConnParams) -> Result<Option<SshTunnel>, S
 async fn test_connection(params: ConnParams) -> Result<String, String> {
     let mut params = params;
     let ssh_used = params.ssh.is_some();
-    let _tunnel = open_ssh_if_any(&mut params).await?;
-    let mut conn = create_conn(&params).await?;
+    let tunnel = open_ssh_if_any(&mut params).await?;
+    let mut conn = create_conn_with_tunnel(&params, &tunnel).await?;
     let version = conn.server_version().await?;
     Ok(if ssh_used {
         format!("SSH tunnel OK → {version}")
@@ -612,7 +631,7 @@ async fn copy_tables(
                     emit("done", i + 1, t, n);
                 }
                 Err(e) => {
-                    err = Some(format!("Tabel {t}: {e}"));
+                    err = Some(format!("Table {t}: {e}"));
                     break;
                 }
             }
@@ -634,7 +653,7 @@ async fn copy_tables(
             let (ddl, data) = match read {
                 Ok(v) => v,
                 Err(e) => {
-                    err = Some(format!("Baca {t}: {e}"));
+                    err = Some(format!("Read {t}: {e}"));
                     break;
                 }
             };
@@ -650,7 +669,7 @@ async fn copy_tables(
                     emit("done", i + 1, t, n);
                 }
                 Err(e) => {
-                    err = Some(format!("Tulis {t}: {e}"));
+                    err = Some(format!("Write {t}: {e}"));
                     break;
                 }
             }
@@ -663,7 +682,7 @@ async fn copy_tables(
     if let Some(e) = err {
         return Err(e);
     }
-    Ok(format!("{done} tabel disalin ke {target_db} ({total_rows} baris)"))
+    Ok(format!("{done} table(s) copied to {target_db} ({total_rows} row(s))"))
 }
 
 // ===================== dump / import =====================

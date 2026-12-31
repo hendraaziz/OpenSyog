@@ -5,7 +5,7 @@ import { writeTextFile, writeFile } from "@tauri-apps/plugin-fs";
 import ContextMenu, { MenuItem } from "./ContextMenu";
 import { DuplicateIcon, TrashIcon } from "./DbIcons";
 import { useStore, QueryResult, TableSchema } from "../store";
-import { useI18n } from "../i18n";
+import { useI18n, L } from "../i18n";
 
 interface EditState {
   rowIdx: number;
@@ -254,7 +254,7 @@ export default function DataGrid(props: Props) {
       // autosave: pindah baris setelah commit (sesuai urutan tampilan saat ini)
       if (ni >= 0) editAt(newRows, ni, colIdx);
     } catch (e: any) {
-      notify(`Update gagal: ${e}`);
+      notify(L(`Update failed: ${e}`, `Update gagal: ${e}`));
       setEdit(null);
     }
   };
@@ -267,7 +267,7 @@ export default function DataGrid(props: Props) {
       try {
         await invoke("execute", { id: props.connId, sql });
       } catch (e: any) {
-        notify(`Delete baris ${i + 1} gagal: ${e}`);
+        notify(L(`Failed to delete row ${i + 1}: ${e}`, `Delete baris ${i + 1} gagal: ${e}`));
         break;
       }
     }
@@ -304,11 +304,11 @@ export default function DataGrid(props: Props) {
     const sql = `INSERT INTO ${quote(String(props.database))}.${quote(String(props.tableName))} ${colSql} VALUES ${valSql}`;
     try {
       await invoke("execute", { id: props.connId, sql });
-      useStore.setState({ statusMessage: "1 baris ditambahkan" });
+      useStore.setState({ statusMessage: L("1 row inserted", "1 baris ditambahkan") });
       setInsertModal(null);
       if (props.onRefresh) props.onRefresh();
     } catch (e: any) {
-      notify(`Insert gagal: ${e}`);
+      notify(L(`Insert failed: ${e}`, `Insert gagal: ${e}`));
     }
   };
 
@@ -323,7 +323,7 @@ export default function DataGrid(props: Props) {
       useStore.setState({ statusMessage: "1 row duplicated" });
       if (props.onRefresh) props.onRefresh();
     } catch (e: any) {
-      notify(`Duplicate gagal: ${e}`);
+      notify(L(`Duplicate failed: ${e}`, `Duplicate gagal: ${e}`));
     }
   };
 
@@ -375,7 +375,7 @@ export default function DataGrid(props: Props) {
   };
 
   const doCopy = (format: CopyFormat, rowsOnly: boolean, includeHeader: boolean) => {
-    if (format === "xlsx") { notify("XLSX hanya tersedia untuk Export, bukan Copy."); return; }
+    if (format === "xlsx") { notify(L("XLSX is only available for Export, not Copy.", "XLSX hanya tersedia untuk Export, bukan Copy.")); return; }
     const content = buildContent(format, rowsOnly, includeHeader);
     navigator.clipboard.writeText(content);
     useStore.setState({ statusMessage: `Copied as ${format.toUpperCase()}` });
@@ -394,20 +394,20 @@ export default function DataGrid(props: Props) {
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "Result");
         const buf: ArrayBuffer = XLSX.write(wb, { type: "array", bookType: "xlsx" });
-        const file = await save({ title: "Export hasil (XLSX)", defaultPath: `${props.tableName ?? "result"}.xlsx` });
+        const file = await save({ title: L("Export result (XLSX)", "Export hasil (XLSX)"), defaultPath: `${props.tableName ?? "result"}.xlsx` });
         if (file) {
           await writeFile(file, new Uint8Array(buf));
           useStore.setState({ statusMessage: `Exported: ${file}` });
         }
       } catch (e) {
-        notify(`Export XLSX gagal: ${e}`);
+        notify(L(`Export XLSX failed: ${e}`, `Export XLSX gagal: ${e}`));
       }
       setCopyModal(false);
       return;
     }
     const content = buildContent(format, rowsOnly, includeHeader);
     const file = await save({
-      title: `Export hasil (${format.toUpperCase()})`,
+      title: L(`Export result (${format.toUpperCase()})`, `Export hasil (${format.toUpperCase()})`),
       defaultPath: `${props.tableName ?? "result"}.${format}`,
     });
     if (file) {
@@ -558,8 +558,8 @@ export default function DataGrid(props: Props) {
       items.push({ label: t("dgDuplicateRow"), onClick: () => duplicateRow(ctx.r) });
       items.push(
         selected.size > 0
-          ? { label: t("dgDeleteSelectedMenu", { n: String(selected.size) }), onClick: () => deleteRows([...selected]) }
-          : { label: t("dgDeleteThisRow"), onClick: () => deleteRows([ctx.r]) }
+          ? { label: t("dgDeleteSelectedMenu", { n: String(selected.size) }), danger: true, onClick: () => deleteRows([...selected]) }
+          : { label: t("dgDeleteThisRow"), danger: true, onClick: () => deleteRows([ctx.r]) }
       );
     }
     items.push({ separator: true, label: "" });
@@ -631,7 +631,7 @@ export default function DataGrid(props: Props) {
       setSaving(false);
       return true;
     } catch (e: any) {
-      notify(`Update gagal: ${e}`);
+      notify(L(`Update failed: ${e}`, `Update gagal: ${e}`));
       setBuf(null); // rollback: buang buffer, tampilan kembali ke nilai asli
       setSaving(false);
       return false;
@@ -860,7 +860,7 @@ export default function DataGrid(props: Props) {
         const j = result.columns.indexOf(rc);
         const cell = pending[pi][j];
         if (!cell.set || cell.value === null || cell.value === "") {
-          notify(`Baris baru #${pi + 1}: kolom "${rc}" wajib diisi.`);
+          notify(L(`New row #${pi + 1}: column "${rc}" is required.`, `Baris baru #${pi + 1}: kolom "${rc}" wajib diisi.`));
           return;
         }
       }
@@ -869,7 +869,7 @@ export default function DataGrid(props: Props) {
     let ins = 0;
     let failed = false;
     setSaveProg({ done: 0, total });
-    useStore.setState({ statusMessage: `Menyimpan baris baru… 0/${total} (0%)` });
+    useStore.setState({ statusMessage: L(`Saving new rows… 0/${total} (0%)`, `Menyimpan baris baru… 0/${total} (0%)`) });
     for (const prow of pending) {
       const cols: string[] = [];
       const vals: string[] = [];
@@ -886,18 +886,18 @@ export default function DataGrid(props: Props) {
         ins++;
         const pct = Math.round((ins / total) * 100);
         setSaveProg({ done: ins, total });
-        useStore.setState({ statusMessage: `Menyimpan baris baru… ${ins}/${total} (${pct}%)` });
+        useStore.setState({ statusMessage: L(`Saving new rows… ${ins}/${total} (${pct}%)`, `Menyimpan baris baru… ${ins}/${total} (${pct}%)`) });
       } catch (e: any) {
         failed = true;
-        notify(`Simpan baris baru gagal pada baris #${ins + 1} dari ${total}: ${e}`);
+        notify(L(`Failed to save new row #${ins + 1} of ${total}: ${e}`, `Simpan baris baru gagal pada baris #${ins + 1} dari ${total}: ${e}`));
         break;
       }
     }
     setSaveProg(null);
     useStore.setState({
       statusMessage: failed
-        ? `${ins}/${total} baris baru tersimpan, sisa ${total - ins} dibatalkan karena error`
-        : `${ins} baris baru disimpan`,
+        ? L(`${ins}/${total} new row(s) saved, remaining ${total - ins} cancelled due to error`, `${ins}/${total} baris baru tersimpan, sisa ${total - ins} dibatalkan karena error`)
+        : L(`${ins} new row(s) saved`, `${ins} baris baru disimpan`),
     });
     if (ins > 0 && !failed) {
       setPending([]);
@@ -921,7 +921,7 @@ export default function DataGrid(props: Props) {
       const limit = props.limit ?? 1000;
       const last = Math.max(0, Math.floor((Math.max(1, total2) - 1) / limit) * limit);
       props.onOffsetChange?.(last);
-    } catch (e: any) { notify(`Gagal ke halaman akhir: ${e}`); }
+    } catch (e: any) { notify(L(`Failed to jump to last page: ${e}`, `Gagal ke halaman akhir: ${e}`)); }
   };
 
   const onGridKeyDown = (e: any) => {

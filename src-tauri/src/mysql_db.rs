@@ -77,7 +77,7 @@ impl MysqlConn {
         self.conn
             .query_drop(format!("USE `{esc}`"))
             .await
-            .map_err(|e| format!("USE {db} gagal: {e}"))?;
+            .map_err(|e| format!("USE {db} failed: {e}"))?;
         self.current_db = Some(db.to_string());
         Ok(())
     }

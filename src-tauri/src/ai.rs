@@ -28,12 +28,12 @@ fn ai_err(v: &serde_json::Value) -> String {
 /// Kirim request, baca respons sebagai teks lalu parse JSON. Bila bukan JSON,
 /// tampilkan cuplikan isi mentahnya (mis. halaman blokir proxy) agar mudah didiagnosis.
 async fn send_json(rb: reqwest::RequestBuilder) -> Result<serde_json::Value, String> {
-    let resp = rb.send().await.map_err(|e| format!("Koneksi gagal: {e}"))?;
+    let resp = rb.send().await.map_err(|e| format!("Connection failed: {e}"))?;
     let status = resp.status();
     let text = resp
         .text()
         .await
-        .map_err(|e| format!("Gagal membaca respons: {e}"))?;
+        .map_err(|e| format!("Failed to read response: {e}"))?;
     // Sebagian gateway OpenAI-compatible menambahkan data setelah objek JSON (atau BOM).
     // Ambil objek JSON PERTAMA dan abaikan sisanya agar tahan terhadap trailing data.
     let trimmed = text.trim_start_matches('\u{feff}').trim();
@@ -48,7 +48,7 @@ async fn send_json(rb: reqwest::RequestBuilder) -> Result<serde_json::Value, Str
         }
         _ => {
             let snippet: String = trimmed.chars().take(300).collect();
-            Err(format!("Respons bukan JSON (HTTP {}): {}", status.as_u16(), snippet))
+            Err(format!("Non-JSON response (HTTP {}): {}", status.as_u16(), snippet))
         }
     }
 }

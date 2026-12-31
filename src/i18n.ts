@@ -756,6 +756,10 @@ export function getT(lang: Lang) {
   };
 }
 
+export function L(en: string, id: string): string {
+  return useI18nStore.getState().lang === "id" ? id : en;
+}
+
 export function useI18n() {
   const lang = useI18nStore((s) => s.lang);
   const setLang = useI18nStore((s) => s.setLang);
