@@ -2,8 +2,10 @@ import { message, confirm as tauriConfirm } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store";
 import { getRunSql, openSearch } from "../editorBridge";
+import { useI18n } from "../i18n";
 
 interface MenuDef {
+  id: string;
   label: string;
   items: { label: string; onClick?: () => void; shortcut?: string; disabled?: boolean; sep?: boolean }[];
 }
@@ -14,6 +16,7 @@ const notify = (m: string, kind: "error" | "warning" | "info" = "error") =>
 export default function MenuBar() {
   const [open, setOpen] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const { lang, setLang, t } = useI18n();
 
   useEffect(() => {
     const close = (e: MouseEvent) => {
@@ -31,21 +34,20 @@ export default function MenuBar() {
   const canRun = Boolean(activeConn && activeTab);
 
   const run = async (sql: string, confirmMsg?: string) => {
-    if (!activeConn) return notify("Tidak ada koneksi aktif");
-    // Dialog konfirmasi native Tauri (window.confirm tidak andal di WKWebView)
-    if (confirmMsg && !(await tauriConfirm(confirmMsg, { title: "Konfirmasi", kind: "warning" }))) return;
+    if (!activeConn) return notify(t("noActiveConn"));
+    if (confirmMsg && !(await tauriConfirm(confirmMsg, { title: t("confirmTitle"), kind: "warning" }))) return;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       await invoke("execute", { id: activeConn.id, sql });
       await s.refreshConn(activeConn.id);
       if (activeConn.activeDatabase) await s.selectDatabase(activeConn.id, activeConn.activeDatabase);
     } catch (e) {
-      notify(`SQL gagal: ${e}`);
+      notify(`${t("sqlFailed")}: ${e}`);
     }
   };
 
   const promptDb = async () => {
-    const name = await useStore.getState().askInput("Nama database baru:");
+    const name = await useStore.getState().askInput(t("promptNewDb"));
     if (!name || !activeConn) return;
     const q = activeConn.dbType === "mysql" ? `\`${name}\`` : `"${name}"`;
     run(`CREATE DATABASE ${q}`);
@@ -53,68 +55,107 @@ export default function MenuBar() {
 
   const menus: MenuDef[] = [
     {
-      label: "File",
+      id: "file",
+      label: t("menuFile"),
       items: [
         {
-          label: "New Query Tab",
+          label: t("menuNewQueryTab"),
           shortcut: "Ctrl+T",
           disabled: !activeConn,
           onClick: () => activeConn && s.newQueryTab(activeConn.id),
         },
-        { label: "Close Query Tab", shortcut: "Ctrl+W", disabled: !activeTab, onClick: () => activeTab && s.closeQueryTab(activeTab.id) },
+        {
+          label: t("menuCloseQueryTab"),
+          shortcut: "Ctrl+W",
+          disabled: !activeTab,
+          onClick: () => activeTab && s.closeQueryTab(activeTab.id),
+        },
         { sep: true, label: "" },
         {
-          label: "New Connection…",
+          label: t("menuNewConnection"),
           onClick: () => window.dispatchEvent(new CustomEvent("opensyog:new-connection")),
         },
         {
-          label: "Disconnect",
+          label: t("menuDisconnect"),
           disabled: !activeConn,
           onClick: () => activeConn && s.closeConn(activeConn.id),
         },
       ],
     },
     {
-      label: "Edit",
+      id: "edit",
+      label: t("menuEdit"),
       items: [
-        { label: "Undo (di editor)", shortcut: "Ctrl+Z", disabled: true },
+        { label: t("menuUndo"), shortcut: "Ctrl+Z", disabled: true },
         { sep: true, label: "" },
-        { label: "Find / Replace…", shortcut: "Ctrl+F", onClick: () => openSearch() },
+        { label: t("menuFindReplace"), shortcut: "Ctrl+F", onClick: () => openSearch() },
         { sep: true, label: "" },
-        { label: "Copy as TSV (hasil)", disabled: !activeTab?.result, onClick: () => document.dispatchEvent(new CustomEvent("opensyog:copy-tsv")) },
+        {
+          label: t("menuCopyTsv"),
+          disabled: !activeTab?.result,
+          onClick: () => document.dispatchEvent(new CustomEvent("opensyog:copy-tsv")),
+        },
       ],
     },
     {
-      label: "Database",
+      id: "database",
+      label: t("menuDatabase"),
       items: [
-        { label: "Create Database…", disabled: !activeConn, onClick: promptDb },
+        { label: t("menuCreateDb"), disabled: !activeConn, onClick: promptDb },
         {
-          label: "Drop Current Database",
+          label: t("menuDropDb"),
           disabled: !activeConn?.activeDatabase,
           onClick: () => {
             const db = activeConn?.activeDatabase!;
             const q = activeConn?.dbType === "mysql" ? `\`${db}\`` : `"${db}"`;
-            run(`DROP DATABASE ${q}`, `Hapus database ${db} + seluruh isinya??`);
+            run(`DROP DATABASE ${q}`, t("confirmDropDb", { db }));
           },
         },
         { sep: true, label: "" },
         {
-          label: "Refresh Databases (F5)",
+          label: "Backup Database as SQL Dump…",
+          shortcut: "Ctrl+Alt+E",
+          disabled: !activeConn?.activeDatabase,
+          onClick: () =>
+            activeConn &&
+            window.dispatchEvent(
+              new CustomEvent("opensyog:backup-db", {
+                detail: { connId: activeConn.id, db: activeConn.activeDatabase },
+              })
+            ),
+        },
+        {
+          label: "Import / Execute SQL File…",
+          shortcut: "Ctrl+Shift+Q",
+          disabled: !activeConn,
+          onClick: () =>
+            activeConn &&
+            window.dispatchEvent(
+              new CustomEvent("opensyog:import-sql", {
+                detail: { connId: activeConn.id, db: activeConn.activeDatabase },
+              })
+            ),
+        },
+        { sep: true, label: "" },
+        {
+          label: t("menuRefreshDb"),
+          shortcut: "F5",
           disabled: !activeConn,
           onClick: () => activeConn && s.refreshConn(activeConn.id),
         },
       ],
     },
     {
-      label: "Table",
+      id: "table",
+      label: t("menuTable"),
       items: [
         {
-          label: "Edit Data tabel terpilih",
+          label: t("menuEditTableData"),
           disabled: !s.tableData,
           onClick: () => s.setBottomTab("table"),
         },
         {
-          label: "Copy Table / Database ke…",
+          label: t("menuCopyTableDb"),
           disabled: !activeConn?.activeDatabase,
           onClick: () => {
             if (activeConn?.activeDatabase)
@@ -122,7 +163,7 @@ export default function MenuBar() {
           },
         },
         {
-          label: "Truncate tabel terpilih",
+          label: t("menuTruncateTable"),
           disabled: !s.tableData,
           onClick: () => {
             const td = s.tableData!;
@@ -130,11 +171,11 @@ export default function MenuBar() {
               activeConn?.dbType === "mysql"
                 ? `\`${td.database}\`.\`${td.table}\``
                 : `"${td.database}"."${td.table}"`;
-            run(`TRUNCATE TABLE ${q}`, `Kosongkan tabel ${td.table}?`);
+            run(`TRUNCATE TABLE ${q}`, t("confirmTruncateTable", { table: td.table }));
           },
         },
         {
-          label: "Drop tabel terpilih",
+          label: t("menuDropTable"),
           disabled: !s.tableData,
           onClick: () => {
             const td = s.tableData!;
@@ -142,46 +183,127 @@ export default function MenuBar() {
               activeConn?.dbType === "mysql"
                 ? `\`${td.database}\`.\`${td.table}\``
                 : `"${td.database}"."${td.table}"`;
-            run(`DROP TABLE ${q}`, `Hapus tabel ${td.table}?`);
+            run(`DROP TABLE ${q}`, t("confirmDropTable", { table: td.table }));
           },
         },
       ],
     },
     {
-      label: "Tools",
+      id: "tools",
+      label: t("menuTools"),
       items: [
-        { label: "Execute Query", shortcut: "F9", disabled: !canRun, onClick: () => activeTab && s.runQuery(activeTab.id, getRunSql() ?? undefined) },
-        { label: "Explain Query (EXPLAIN)", disabled: !canRun, onClick: () => { const sql = (getRunSql() ?? "").trim().replace(/;+\s*$/, ""); if (activeTab && sql) s.runQuery(activeTab.id, (activeConn?.dbType === "sqlite" ? "EXPLAIN QUERY PLAN " : "EXPLAIN ") + sql); } },
-        { label: "Refresh Tree", shortcut: "F5", disabled: !activeConn, onClick: () => activeConn && s.refreshConn(activeConn.id) },
-        { label: "Cari objek (DB-wide)…", shortcut: "Ctrl+Shift+F", disabled: !activeConn, onClick: () => window.dispatchEvent(new CustomEvent("opensyog:object-search")) },
-        { label: "Asisten AI SQL…", onClick: () => window.dispatchEvent(new CustomEvent("opensyog:ai-assistant")) },
-        { sep: true, label: "" },
-        { label: "Export Result (CSV)", disabled: !activeTab?.result, onClick: () => document.dispatchEvent(new CustomEvent("opensyog:export-csv")) },
+        {
+          label: t("menuExecuteQuery"),
+          shortcut: "F9",
+          disabled: !canRun,
+          onClick: () => activeTab && s.runQuery(activeTab.id, getRunSql() ?? undefined),
+        },
+        {
+          label: t("menuExplainQuery"),
+          disabled: !canRun,
+          onClick: () => {
+            const sql = (getRunSql() ?? "").trim().replace(/;+\s*$/, "");
+            if (activeTab && sql)
+              s.runQuery(
+                activeTab.id,
+                (activeConn?.dbType === "sqlite" ? "EXPLAIN QUERY PLAN " : "EXPLAIN ") + sql
+              );
+          },
+        },
+        {
+          label: t("menuRefreshTree"),
+          shortcut: "F5",
+          disabled: !activeConn,
+          onClick: () => activeConn && s.refreshConn(activeConn.id),
+        },
+        {
+          label: t("menuSearchObjects"),
+          shortcut: "Ctrl+Shift+F",
+          disabled: !activeConn,
+          onClick: () => window.dispatchEvent(new CustomEvent("opensyog:object-search")),
+        },
+        {
+          label: t("menuAiAssistant"),
+          onClick: () => window.dispatchEvent(new CustomEvent("opensyog:ai-assistant")),
+        },
         { sep: true, label: "" },
         {
-          label: "User Management…",
+          label: t("menuExportCsv"),
+          disabled: !activeTab?.result,
+          onClick: () => document.dispatchEvent(new CustomEvent("opensyog:export-csv")),
+        },
+        { sep: true, label: "" },
+        {
+          label: t("menuUserMgmt"),
           disabled: !activeConn,
           onClick: () => window.dispatchEvent(new CustomEvent("opensyog:user-management")),
         },
+        {
+          label: "Schema Synchronization Tool…",
+          shortcut: "Ctrl+Q",
+          disabled: !activeConn,
+          onClick: () => window.dispatchEvent(new CustomEvent("opensyog:schema-sync")),
+        },
+        {
+          label: "Import External SQL File…",
+          shortcut: "Ctrl+Shift+Q",
+          disabled: !activeConn,
+          onClick: () => window.dispatchEvent(new CustomEvent("opensyog:import-sql")),
+        },
         { sep: true, label: "" },
         {
-          label: "Import Koneksi (SQLyog .sycs)…",
+          label: t("menuImportSycs"),
           onClick: () => window.dispatchEvent(new CustomEvent("opensyog:import-connections")),
         },
-        { label: "Import Koneksi dari DBeaver…", onClick: () => window.dispatchEvent(new CustomEvent("opensyog:import-dbeaver")) },
         {
-          label: "Export Koneksi (.sycs)…",
+          label: t("menuImportDbeaver"),
+          onClick: () => window.dispatchEvent(new CustomEvent("opensyog:import-dbeaver")),
+        },
+        {
+          label: t("menuExportSycs"),
           onClick: () => window.dispatchEvent(new CustomEvent("opensyog:export-connections")),
         },
       ],
     },
     {
-      label: "Help",
+      id: "config",
+      label: t("configMenu"),
       items: [
-        { label: "Cek update…", onClick: () => window.dispatchEvent(new CustomEvent("opensyog:check-update")) },
-        { label: `${localStorage.getItem("opensyog.autoUpdate") === "off" ? "" : "\u2713 "}Cek update otomatis saat buka`, onClick: () => window.dispatchEvent(new CustomEvent("opensyog:toggle-autoupdate")) },
+        {
+          label: t("configPreferences"),
+          shortcut: "Ctrl+,",
+          onClick: () => window.dispatchEvent(new CustomEvent("opensyog:open-config")),
+        },
         { sep: true, label: "" },
-        { label: "About OpenSyog", onClick: () => notify("OpenSyog 0.1.7\nMulti-OS MySQL/MariaDB/PostgreSQL/SQLite client", "info") },
+        {
+          label: `${lang === "en" ? "✓ " : "   "}${t("langEnglish")}`,
+          onClick: () => setLang("en"),
+        },
+        {
+          label: `${lang === "id" ? "✓ " : "   "}${t("langIndonesian")}`,
+          onClick: () => setLang("id"),
+        },
+        { sep: true, label: "" },
+        {
+          label: `${localStorage.getItem("opensyog.autoUpdate") === "off" ? "   " : "✓ "}${t("menuAutoUpdate")}`,
+          onClick: () => window.dispatchEvent(new CustomEvent("opensyog:toggle-autoupdate")),
+        },
+      ],
+    },
+    {
+      id: "help",
+      label: t("menuHelp"),
+      items: [
+        {
+          label: t("menuCheckUpdate"),
+          onClick: () => window.dispatchEvent(new CustomEvent("opensyog:check-update")),
+        },
+        { sep: true, label: "" },
+        {
+          label: t("menuAbout"),
+          onClick: () =>
+            notify("OpenSyog 0.1.7\nMulti-OS MySQL/MariaDB/PostgreSQL/SQLite client", "info"),
+        },
       ],
     },
   ];
@@ -190,14 +312,14 @@ export default function MenuBar() {
     <div className="menubar-nav" ref={barRef}>
       {menus.map((m) => (
         <div
-          key={m.label}
-          className={"nav-menu" + (open === m.label ? " open" : "")}
-          onMouseEnter={() => open && setOpen(m.label)}
+          key={m.id}
+          className={"nav-menu" + (open === m.id ? " open" : "")}
+          onMouseEnter={() => open && setOpen(m.id)}
         >
-          <div className="nav-label" onClick={() => setOpen(open === m.label ? null : m.label)}>
+          <div className="nav-label" onClick={() => setOpen(open === m.id ? null : m.id)}>
             {m.label}
           </div>
-          {open === m.label && (
+          {open === m.id && (
             <div className="nav-dropdown">
               {m.items.map((it, i) =>
                 it.sep ? (

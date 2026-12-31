@@ -105,6 +105,7 @@ pub fn sycs_to_saved(e: &SycsEntry) -> SavedConnection {
         ssl: false,
         save_password: true,
         color: None,
+        group: None,
         ssh: if e.ssh && !e.ssh_host.is_empty() {
             Some(SshParams {
                 host: e.ssh_host.clone(),
